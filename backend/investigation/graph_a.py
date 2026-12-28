@@ -15,8 +15,8 @@ from investigation.models import (
 
 
 def build_graph_a(incident: Incident, events: List[SecurityEvent]) -> GraphData:
-    """Construct Graph A using NetworkX, preventing duplicate nodes and edges."""
-    g = nx.DiGraph()
+    """Construct Graph A using NetworkX MultiDiGraph, preserving distinct edge labels while preventing duplicates."""
+    g = nx.MultiDiGraph()
 
     inc_node_id = f"inc-{incident.id}"
     inc_highlight = (
@@ -265,7 +265,7 @@ def build_graph_a(incident: Incident, events: List[SecurityEvent]) -> GraphData:
             highlight=data["highlight"],
             attributes=data.get("attributes"),
         )
-        for src, dst, data in g.edges(data=True)
+        for src, dst, _key, data in g.edges(keys=True, data=True)
     ]
 
     return GraphData(nodes=nodes, edges=edges)

@@ -138,10 +138,14 @@ export function createFastApiClient(baseUrl: string) {
         method: 'POST',
         body: JSON.stringify({ incident_id: incidentId }),
       }),
-    executeDeception: (incidentId: string, strategy: DeceptionStrategy) =>
-      requestJson<Record<string, unknown>>(baseUrl, '/api/deception/execute', {
+    executeDeception: (incidentId: string, strategy: DeceptionStrategy, forceUnsafe = false) =>
+      requestJson<{ snapshot: unknown; decision: unknown }>(baseUrl, '/api/deception/execute', {
         method: 'POST',
-        body: JSON.stringify({ incident_id: incidentId, strategy }),
+        body: JSON.stringify({
+          incident_id: incidentId,
+          strategy,
+          force_unsafe: forceUnsafe,
+        }),
       }),
     getDeceptionDecisions: () => requestJson<unknown[]>(baseUrl, '/api/deception/decisions'),
     getDeceptionSnapshots: () => requestJson<unknown[]>(baseUrl, '/api/deception/snapshots'),

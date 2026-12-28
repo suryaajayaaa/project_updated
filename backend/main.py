@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from deception.manager import DeceptionManager
+from deception.models import DeceptionEvaluateRequest, DeceptionExecuteRequest
 from investigation.engine import InvestigationStore
 from investigation.models import (
     EventsUploadRequest,
@@ -98,6 +100,7 @@ def create_seeded_store() -> InvestigationStore:
 
 
 store = create_seeded_store()
+deception_manager = DeceptionManager(store)
 
 
 @app.get("/api/health")
@@ -192,3 +195,46 @@ def get_incident_timeline(incident_id: str):
 @app.get("/api/audit/logs")
 def get_audit_logs():
     return [log.model_dump() for log in store.audit_logs]
+
+
+@app.get("/api/deception/graph")
+def get_deception_graph():
+    return deception_manager.get_current_graph().model_dump()
+
+
+@app.post("/api/deception/evaluate")
+def evaluate_deception(payload: DeceptionEvaluateRequest):
+    result = deception_manager.evaluate(payload.incident_id)
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Incident '{payload.incident_id}' not found.",
+        )
+    return result
+
+
+@app.post("/api/deception/execute")
+def execute_deception(payload: DeceptionExecuteRequest):
+    result = deception_manager.execute(
+        incident_id=payload.incident_id,
+        strategy=payload.strategy,
+        force_unsafe=payload.force_unsafe,
+        cycle=payload.cycle,
+        allow_repeat_cycle=payload.allow_repeat_cycle,
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Incident '{payload.incident_id}' not found.",
+        )
+    return result
+
+
+@app.get("/api/deception/decisions")
+def get_deception_decisions():
+    return [d.model_dump() for d in deception_manager.decisions]
+
+
+@app.get("/api/deception/snapshots")
+def get_deception_snapshots():
+    return [s.model_dump() for s in deception_manager.snapshots]

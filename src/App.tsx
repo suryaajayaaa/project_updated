@@ -219,10 +219,12 @@ export default function App() {
       version: health.data.version,
     });
 
-    const [evRes, incRes, audRes] = await Promise.all([
+    const [evRes, incRes, audRes, decRes, snapRes] = await Promise.all([
       client.getEvents(),
       client.getIncidents(),
       client.getAuditLogs(),
+      client.getDeceptionDecisions(),
+      client.getDeceptionSnapshots(),
     ]);
 
     if (evRes.ok && Array.isArray(evRes.data)) {
@@ -255,6 +257,12 @@ export default function App() {
     if (audRes.ok && Array.isArray(audRes.data)) {
       setAuditLogs(audRes.data as AuditLog[]);
     }
+    if (decRes.ok && Array.isArray(decRes.data)) {
+      setDecisions(decRes.data as DeceptionDecision[]);
+    }
+    if (snapRes.ok && Array.isArray(snapRes.data) && snapRes.data.length > 0) {
+      setSnapshots(snapRes.data as GraphSnapshot[]);
+    }
     return true;
   };
 
@@ -268,6 +276,8 @@ export default function App() {
       setIncidents(INITIAL_INCIDENTS);
       setGraphsAByIncident(INITIAL_GRAPH_A_BY_INCIDENT);
       setAuditLogs(INITIAL_AUDIT_LOGS);
+      setSnapshots([INITIAL_BASELINE_SNAPSHOT, INITIAL_GRAPH_B_SNAPSHOT_LURE]);
+      setDecisions(INITIAL_DECISIONS);
       setSelectedIncidentId(INITIAL_INCIDENTS[0].id);
     }
   }, [settings.mode, settings.apiBaseUrl]);
@@ -535,7 +545,40 @@ export default function App() {
     recordAudit('Investigation', `Updated analyst notes on ${incidentId}.`, 'Info');
   };
 
-  const handleExecuteStrategy = (strategy: DeceptionStrategy, forceUnsafe = false) => {
+  const handleExecuteStrategy = async (strategy: DeceptionStrategy, forceUnsafe = false) => {
+    if (settings.mode === 'backend') {
+      const client = createFastApiClient(settings.apiBaseUrl);
+      const res = await client.executeDeception(selectedIncidentId, strategy, forceUnsafe);
+      if (!res.ok || !res.data) {
+        setBackendStatus({ connected: false, error: res.error || 'Backend deception execution failed.' });
+        notify(`Backend error: ${res.error || 'Unable to execute deception strategy.'}`);
+        return;
+      }
+      const snapshot = res.data.snapshot as GraphSnapshot;
+      const decision = res.data.decision as DeceptionDecision;
+      setSnapshots((prev) => [...prev, snapshot]);
+      setDecisions((prev) => [decision, ...prev]);
+      if (decision.executionStatus === 'Simulated') {
+        setIncidents((prev) =>
+          prev.map((i) =>
+            i.id === selectedIncidentId
+              ? { ...i, selectedStrategy: decision.strategy, updatedAt: decision.timestamp }
+              : i,
+          ),
+        );
+      }
+      const audRes = await client.getAuditLogs();
+      if (audRes.ok && Array.isArray(audRes.data)) {
+        setAuditLogs(audRes.data as AuditLog[]);
+      }
+      notify(
+        decision.safetyStatus === 'Rejected'
+          ? `Backend safety gate blocked ${strategy}.`
+          : `Backend simulated ${decision.strategy} (${snapshot.snapshotId}).`,
+      );
+      return;
+    }
+
     const currentSnap = snapshots[snapshots.length - 1] ?? INITIAL_BASELINE_SNAPSHOT;
     const { snapshot, decision } = applyStrategyToGraphB(
       currentSnap.graph,
