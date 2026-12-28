@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
-from fastapi import FastAPI, HTTPException, Response, status
+import os
+from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from db.repository import SQLiteRepository
 from deception.manager import DeceptionManager
 from deception.models import DeceptionEvaluateRequest, DeceptionExecuteRequest
@@ -21,21 +23,43 @@ app = FastAPI(
     description="FastAPI backend for synthetic graph-based Adaptive Deception Mesh investigation.",
 )
 
-ALLOWED_ORIGINS = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "https://project-updated-three.vercel.app",
+_env_origins = [
+    o.strip()
+    for o in os.environ.get("ALLOWED_ORIGINS", "").split(",")
+    if o.strip()
 ]
+ALLOWED_ORIGINS = list(
+    dict.fromkeys(
+        [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "https://project-updated-three.vercel.app",
+            *_env_origins,
+        ]
+    )
+)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=r"https://project-updated.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def limit_request_size(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > 1_048_576:
+        return JSONResponse(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            content={"detail": "Request payload exceeds 1 MB limit."},
+        )
+    return await call_next(request)
 
 
 def create_seeded_store(repo: SQLiteRepository | None = None) -> InvestigationStore:

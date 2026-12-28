@@ -186,6 +186,7 @@ def test_graph_resource_limit_40_nodes():
 
 def test_deception_api_endpoints():
     client = TestClient(app)
+    client.post("/api/simulation/reset")
 
     g_res = client.get("/api/deception/graph")
     assert g_res.status_code == 200

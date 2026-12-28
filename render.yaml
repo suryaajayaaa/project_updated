@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: adm-fastapi-backend
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: ALLOWED_ORIGINS
+        value: https://project-updated-three.vercel.app,http://localhost:3000
+      - key: ADM_DB_PATH
+        value: /tmp/adm.db

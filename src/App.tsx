@@ -113,7 +113,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof Home }[] = [
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   mode: 'demo',
-  apiBaseUrl: 'http://127.0.0.1:8000',
+  apiBaseUrl: (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://127.0.0.1:8000',
   correlationWindowMinutes: 30,
   suspicionMonitorMax: 39,
   suspicionInvestigateMax: 69,
