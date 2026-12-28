@@ -6,3 +6,18 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+backend/.venv/
+backend/venv/
+
+# Credentials / secrets
+*.pem
+*.key
+*serviceAccount*.json
