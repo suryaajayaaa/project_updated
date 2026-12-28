@@ -219,12 +219,13 @@ export default function App() {
       version: health.data.version,
     });
 
-    const [evRes, incRes, audRes, decRes, snapRes] = await Promise.all([
+    const [evRes, incRes, audRes, decRes, snapRes, telRes] = await Promise.all([
       client.getEvents(),
       client.getIncidents(),
       client.getAuditLogs(),
       client.getDeceptionDecisions(),
       client.getDeceptionSnapshots(),
+      client.getTelemetry(),
     ]);
 
     if (evRes.ok && Array.isArray(evRes.data)) {
@@ -262,6 +263,9 @@ export default function App() {
     }
     if (snapRes.ok && Array.isArray(snapRes.data) && snapRes.data.length > 0) {
       setSnapshots(snapRes.data as GraphSnapshot[]);
+    }
+    if (telRes.ok && Array.isArray(telRes.data)) {
+      setTelemetry(telRes.data as DecoyTelemetry[]);
     }
     return true;
   };
@@ -618,7 +622,20 @@ export default function App() {
     );
   };
 
-  const handleSimulateTelemetry = (incidentId: string, resourceId: string) => {
+  const handleSimulateTelemetry = async (incidentId: string, resourceId: string) => {
+    if (settings.mode === 'backend') {
+      const client = createFastApiClient(settings.apiBaseUrl);
+      const res = await client.simulateTelemetry(incidentId, resourceId);
+      if (!res.ok || !res.data) {
+        notify(`Backend telemetry error: ${res.error || 'Unable to simulate telemetry.'}`);
+        return;
+      }
+      await syncFromBackend(settings.apiBaseUrl);
+      const tel = res.data.telemetry as DecoyTelemetry | undefined;
+      notify(`Backend simulated decoy telemetry ${tel?.telemetryId ?? ''} merged into Graph A.`);
+      return;
+    }
+
     const inc = incidents.find((i) => i.id === incidentId) ?? incidents[0];
     if (!inc) return;
     const now = new Date().toISOString();

@@ -9,6 +9,9 @@ from investigation.models import (
     InvestigationRunRequest,
     SecurityEventInput,
 )
+from simulation.controller import SCENARIOS, FeedbackController, SimulationRunRequest
+from telemetry.models import TelemetrySimulateRequest
+from telemetry.service import TelemetryService
 
 app = FastAPI(
     title="Adaptive Deception Mesh Backend",
@@ -101,6 +104,8 @@ def create_seeded_store() -> InvestigationStore:
 
 store = create_seeded_store()
 deception_manager = DeceptionManager(store)
+telemetry_service = TelemetryService(store, deception_manager)
+feedback_controller = FeedbackController(store, deception_manager, telemetry_service)
 
 
 @app.get("/api/health")
@@ -238,3 +243,65 @@ def get_deception_decisions():
 @app.get("/api/deception/snapshots")
 def get_deception_snapshots():
     return [s.model_dump() for s in deception_manager.snapshots]
+
+
+@app.get("/api/telemetry")
+def get_telemetry():
+    return [t.model_dump() for t in telemetry_service.records]
+
+
+@app.post("/api/telemetry/simulate")
+def simulate_telemetry(payload: TelemetrySimulateRequest):
+    result, err = telemetry_service.simulate_and_merge(
+        incident_id=payload.incident_id,
+        raw_resource_id=payload.resource_id,
+        decision_id=payload.decision_id,
+        interaction_type=payload.interaction_type,
+    )
+    if err:
+        code = (
+            status.HTTP_409_CONFLICT
+            if "Duplicate telemetry" in err
+            else status.HTTP_404_NOT_FOUND
+        )
+        raise HTTPException(status_code=code, detail=err)
+    return result
+
+
+@app.get("/api/simulation/scenarios")
+def get_simulation_scenarios():
+    return SCENARIOS
+
+
+@app.get("/api/simulation/status")
+def get_simulation_status():
+    return feedback_controller.get_status()
+
+
+@app.post("/api/simulation/run")
+def run_simulation(payload: SimulationRunRequest):
+    result = feedback_controller.run_scenario(
+        scenario_id=payload.scenario_id,
+        max_cycles=payload.max_cycles,
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Simulation scenario '{payload.scenario_id}' not found.",
+        )
+    return result
+
+
+@app.post("/api/simulation/stop")
+def stop_simulation():
+    return feedback_controller.stop()
+
+
+@app.post("/api/simulation/reset")
+def reset_simulation():
+    global store, deception_manager, telemetry_service, feedback_controller
+    store = create_seeded_store()
+    deception_manager = DeceptionManager(store)
+    telemetry_service = TelemetryService(store, deception_manager)
+    feedback_controller = FeedbackController(store, deception_manager, telemetry_service)
+    return {"status": "reset", "storage": "in-memory-demonstration-store"}

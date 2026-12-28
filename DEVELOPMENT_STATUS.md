@@ -2,45 +2,26 @@
 
 **Workspace:** `C:\Users\User\ADM-Development`  
 **Branch:** `feature/fullstack`  
-**Latest Confirmed Commit:** Phase 5 (pending push below)  
-**Current Phase:** Phase 5 — Adaptive Deception Engine Integration (Completed)
+**Latest Confirmed Phase:** Phase 6 — Decoy Telemetry & Adaptive Feedback Loop Integration (Completed)
 
 ## Completed Tasks
 - **Phase 1–3 (`b09ccd2`):** Python 3.12 `.venv`, `backend/requirements.txt`, `GET /api/health`, CORS, and original Python deception engine preserved.
 - **Phase 4 (`caf3ee5`):** Modular Python investigation engine (`backend/investigation/`), NetworkX Graph A, SOC suspicion model, `/api/dashboard/summary`, `/api/events`, `/api/investigation/run`, `/api/incidents`, `/api/audit/logs`, and React Backend Mode wiring.
-- **Phase 5 (Completed):**
-  - `backend/investigation/graph_a.py`: Updated to `nx.MultiDiGraph()` to preserve distinct edge labels between identical nodes.
-  - `backend/deception/models.py`: Pydantic models for Graph B, snapshots, safety checks, and deception decisions.
-  - `backend/deception/graph_b.py`: NetworkX `MultiDiGraph` baseline Graph B (10 nodes, 9 edges) + serializer.
-  - `backend/deception/safety.py`: Pre- and post-transformation safety validation (synthetic boundary, 40-node cap, baseline preservation, disconnected node check, duplicate prevention).
-  - `backend/deception/decision_engine.py`: Deterministic, rule-based adaptive decision engine.
-  - `backend/deception/transformer.py`: Atomic Graph B transformations (`LURE`, `DELAY`, `REDIRECT`, `EXPAND`, `MODIFY`, `NO ACTION`) with rollback on validation failure and immediate before/after snapshot diffs.
-  - `backend/deception/manager.py`: In-memory Graph B state, snapshot history, decision history, and audit logging.
-  - `backend/main.py`: FastAPI `/api/deception/graph`, `/api/deception/evaluate`, `/api/deception/execute`, `/api/deception/decisions`, `/api/deception/snapshots`.
-  - `src/services/api.ts` & `src/App.tsx`: Connected Backend Mode to `/api/deception/*` while preserving Demo Mode.
-  - `backend/tests/test_deception.py`: 7 automated tests covering Graph B, all 5 strategies, `NO ACTION`, safety rejection, rollback, 40-node cap, duplicate prevention, and API endpoints.
+- **Phase 5 (`276cc1e`):** Graph B (`backend/deception/`), deterministic adaptive decision engine, pre/post safety validation (40-node cap), atomic rollback, snapshots, and `/api/deception/*`.
+- **Phase 6 (Completed):**
+  - `backend/telemetry/models.py` & `backend/telemetry/service.py`: Synthetic decoy telemetry collector, resource/incident/decision validation, duplicate prevention (`409`), and Graph A feedback merger preserving observed-evidence confidence.
+  - `backend/simulation/controller.py`: Bounded adaptive feedback controller (`MAX_ADAPTIVE_CYCLES = 5`, `start`/`stop`/termination reasons) and Simulation Lab scenarios (`sim-normal`, `sim-compromise`, `sim-unsafe`).
+  - `backend/main.py`: `/api/telemetry`, `/api/telemetry/simulate`, `/api/simulation/scenarios`, `/api/simulation/status`, `/api/simulation/run`, `/api/simulation/stop`, `/api/simulation/reset`.
+  - `src/App.tsx`: Connected Backend Mode to `/api/telemetry/*`.
+  - `backend/tests/test_telemetry_and_feedback.py`: Automated tests for telemetry validation, Graph A feedback, confidence preservation, bounded cycles, and termination reasons.
 
 ## Pending Tasks
-- **Phase 6:** Decoy Telemetry and Adaptive Feedback Loop Integration (`/api/telemetry*`, `/api/reports/*`, `/api/simulation/*`).
-
-## Modified / Created Files (Phase 5)
-- `backend/investigation/graph_a.py` (modified)
-- `backend/deception/models.py` (created)
-- `backend/deception/graph_b.py` (created)
-- `backend/deception/safety.py` (created)
-- `backend/deception/decision_engine.py` (created)
-- `backend/deception/transformer.py` (created)
-- `backend/deception/manager.py` (created)
-- `backend/main.py` (modified)
-- `backend/tests/test_deception.py` (created)
-- `src/services/api.ts` (modified)
-- `src/App.tsx` (modified)
-- `DEVELOPMENT_STATUS.md` (created)
+- **Phase 7:** Database Persistence and Investigation Report Engine Integration (`/api/reports/*`).
 
 ## Test Results
-- Python `pytest`: **20/20 passed** (`test_api_health.py` [2], `test_deception.py` [7], `test_investigation.py` [6], `test_system.py` [5]).
+- Python `pytest`: **22/22 passed** (`test_api_health.py` [2], `test_deception.py` [7], `test_investigation.py` [6], `test_system.py` [5], `test_telemetry_and_feedback.py` [2]).
 - Frontend `tsc --noEmit`: **0 errors**.
 - Frontend `vite build`: **succeeded**.
 
 ## Exact Next Step
-Await user approval before starting **Phase 6 — Decoy Telemetry and Adaptive Feedback Loop Integration**.
+Await user approval before starting **Phase 7 — Database and Investigation Report Integration**.
