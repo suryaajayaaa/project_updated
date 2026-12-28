@@ -1,8 +1,15 @@
 from datetime import datetime, timezone
 import os
-from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from security.auth import (
+    AuthContext,
+    SlidingWindowRateLimiter,
+    get_auth_context,
+    is_auth_required,
+    require_verified_user,
+)
 from db.repository import SQLiteRepository
 from deception.manager import DeceptionManager
 from deception.models import DeceptionEvaluateRequest, DeceptionExecuteRequest
@@ -44,15 +51,25 @@ ALLOWED_ORIGINS = list(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=r"https://project-updated.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+rate_limiter = SlidingWindowRateLimiter(
+    max_requests=int(os.environ.get("RATE_LIMIT_PER_MINUTE", "120")),
+    window_seconds=60,
+)
+
 
 @app.middleware("http")
-async def limit_request_size(request: Request, call_next):
+async def security_middleware(request: Request, call_next):
+    client_ip = request.client.host if request.client else "unknown"
+    if not rate_limiter.allow(client_ip):
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={"detail": "Rate limit exceeded. Please retry later."},
+        )
     content_length = request.headers.get("content-length")
     if content_length and int(content_length) > 1_048_576:
         return JSONResponse(
@@ -145,24 +162,30 @@ def get_health():
         "version": "0.3.0",
         "service": "adaptive-deception-mesh-backend",
         "mode": "synthetic-simulation",
+        "authRequired": is_auth_required(),
         "storage": f"sqlite:{repo.db_path}",
+        "storageWarning": "Local/Render SQLite (/tmp/adm.db) is ephemeral on cloud spin-down/redeploy; not permanent cloud persistence.",
         "schemaVersion": repo.get_schema_version(),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
 @app.get("/api/dashboard/summary")
-def get_dashboard_summary():
+def get_dashboard_summary(_auth: AuthContext = Depends(get_auth_context)):
     return store.get_dashboard_summary()
 
 
 @app.get("/api/events")
-def get_events():
+def get_events(_auth: AuthContext = Depends(get_auth_context)):
     return [ev.model_dump() for ev in store.events]
 
 
 @app.post("/api/events", status_code=status.HTTP_201_CREATED)
-def create_event(event: SecurityEventInput, response: Response):
+def create_event(
+    event: SecurityEventInput,
+    response: Response,
+    _auth: AuthContext = Depends(get_auth_context),
+):
     result = store.ingest_event(event)
     if result.isDuplicate:
         response.status_code = status.HTTP_200_OK
@@ -328,7 +351,7 @@ def stop_simulation():
 
 
 @app.post("/api/simulation/reset")
-def reset_simulation():
+def reset_simulation(_auth: AuthContext = Depends(require_verified_user)):
     global store, deception_manager, telemetry_service, feedback_controller
     repo.clear_all()
     store = create_seeded_store(repo)

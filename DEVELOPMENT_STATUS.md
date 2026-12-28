@@ -17,7 +17,11 @@
 2. Set `VITE_API_BASE_URL` in **Vercel Preview** environment variables to the Render HTTPS URL.
 3. Verify the Vercel Preview deployment against the live Render backend before any merge to `main`.
 
+  - `backend/security/auth.py`: Firebase ID token verification (`FIREBASE_AUTH_REQUIRED`), verified-user reset guard (`require_verified_user`), and per-IP sliding-window rate limiter (`120/min`).
+  - `backend/main.py`: Exact CORS origins (no wildcard regex), rate-limit & 1 MB payload middleware, and `storageWarning` in `/api/health` disclosing that Render's `/tmp/adm.db` is ephemeral.
+  - `backend/tests/test_security.py`: Automated tests for `401` auth enforcement, exact CORS, and `429` rate limiting.
+
 ## Test Results
-- Python `pytest`: **24/24 passed**.
+- Python `pytest`: **27/27 passed**.
 - Frontend `tsc --noEmit`: **0 errors**.
 - Frontend `vite build`: **succeeded**.
