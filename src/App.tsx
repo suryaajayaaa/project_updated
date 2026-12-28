@@ -61,7 +61,7 @@ import {
   computeSeverity,
   computeSuspicionFactors,
 } from './lib/admEngine';
-import { checkLocalServerHealth } from './services/api';
+import { checkLocalServerHealth, createFastApiClient } from './services/api';
 import { useAuth } from './context/AuthContext';
 import {
   deleteReportRecord,
@@ -143,6 +143,11 @@ export default function App() {
     theme: readInitialTheme(),
   }));
   const [geminiConfigured, setGeminiConfigured] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<{
+    connected: boolean;
+    error: string | null;
+    version?: string;
+  }>({ connected: false, error: null });
 
   const [events, setEvents] = useState<SecurityEvent[]>(INITIAL_EVENTS);
   const [incidents, setIncidents] = useState<Incident[]>(INITIAL_INCIDENTS);
@@ -193,6 +198,79 @@ export default function App() {
       }
     });
   }, []);
+
+  const syncFromBackend = async (baseUrl: string) => {
+    const client = createFastApiClient(baseUrl);
+    const health = await client.getHealth();
+    if (!health.ok || !health.data) {
+      setBackendStatus({
+        connected: false,
+        error: health.error || 'FastAPI backend unreachable.',
+      });
+      setEvents([]);
+      setIncidents([]);
+      setGraphsAByIncident({});
+      return false;
+    }
+
+    setBackendStatus({
+      connected: true,
+      error: null,
+      version: health.data.version,
+    });
+
+    const [evRes, incRes, audRes] = await Promise.all([
+      client.getEvents(),
+      client.getIncidents(),
+      client.getAuditLogs(),
+    ]);
+
+    if (evRes.ok && Array.isArray(evRes.data)) {
+      setEvents(evRes.data);
+    }
+    if (incRes.ok && Array.isArray(incRes.data)) {
+      const backendIncidents = incRes.data as Incident[];
+      setIncidents(backendIncidents);
+      if (backendIncidents.length > 0) {
+        setSelectedIncidentId((cur) =>
+          backendIncidents.some((i) => i.id === cur) ? cur : backendIncidents[0].id,
+        );
+        const graphEntries = await Promise.all(
+          backendIncidents.map(async (inc) => {
+            const gRes = await client.getIncidentGraph(inc.id);
+            return gRes.ok && gRes.data
+              ? ([inc.id, gRes.data as unknown as GraphData<GraphANodeType>] as const)
+              : null;
+          }),
+        );
+        const nextGraphs: Record<string, GraphData<GraphANodeType>> = {};
+        graphEntries.forEach((entry) => {
+          if (entry) nextGraphs[entry[0]] = entry[1];
+        });
+        setGraphsAByIncident(nextGraphs);
+      } else {
+        setGraphsAByIncident({});
+      }
+    }
+    if (audRes.ok && Array.isArray(audRes.data)) {
+      setAuditLogs(audRes.data as AuditLog[]);
+    }
+    return true;
+  };
+
+  // Sync when switching between Demo Mode and Backend Mode
+  useEffect(() => {
+    if (settings.mode === 'backend') {
+      syncFromBackend(settings.apiBaseUrl);
+    } else {
+      setBackendStatus({ connected: false, error: null });
+      setEvents(INITIAL_EVENTS);
+      setIncidents(INITIAL_INCIDENTS);
+      setGraphsAByIncident(INITIAL_GRAPH_A_BY_INCIDENT);
+      setAuditLogs(INITIAL_AUDIT_LOGS);
+      setSelectedIncidentId(INITIAL_INCIDENTS[0].id);
+    }
+  }, [settings.mode, settings.apiBaseUrl]);
 
   // Load persisted user workspace data from Firestore once auth resolves
   useEffect(() => {
@@ -319,7 +397,20 @@ export default function App() {
     return items;
   }, [events, decisions, telemetry]);
 
-  const handleAddEvents = (newEvents: SecurityEvent[], sourceLabel: string) => {
+  const handleAddEvents = async (newEvents: SecurityEvent[], sourceLabel: string) => {
+    if (settings.mode === 'backend') {
+      const client = createFastApiClient(settings.apiBaseUrl);
+      const res = await client.uploadEvents(newEvents);
+      if (!res.ok) {
+        setBackendStatus({ connected: false, error: res.error || 'Backend upload failed.' });
+        notify(`Backend error: ${res.error || 'Unable to ingest events.'}`);
+        return;
+      }
+      await syncFromBackend(settings.apiBaseUrl);
+      notify(`Backend ingested ${res.data?.ingested ?? newEvents.length} event(s) from ${sourceLabel}.`);
+      return;
+    }
+
     const existingIds = new Set(events.map((e) => e.eventId));
     const merged = newEvents.map((e) => ({
       ...e,
@@ -342,7 +433,32 @@ export default function App() {
     notify('Sample synthetic dataset loaded.');
   };
 
-  const handleRunInvestigation = (incidentId: string) => {
+  const handleRunInvestigation = async (incidentId: string) => {
+    if (settings.mode === 'backend') {
+      const client = createFastApiClient(settings.apiBaseUrl);
+      const res = await client.runInvestigation(undefined, settings.correlationWindowMinutes);
+      if (!res.ok || !res.data) {
+        setBackendStatus({ connected: false, error: res.error || 'Backend investigation failed.' });
+        notify(`Backend error: ${res.error || 'Unable to run investigation.'}`);
+        return;
+      }
+      const backendIncidents = (res.data.incidents ?? []) as Incident[];
+      const backendGraphs = (res.data.graphs ?? {}) as Record<string, GraphData<GraphANodeType>>;
+      setIncidents(backendIncidents);
+      setGraphsAByIncident(backendGraphs);
+      if (backendIncidents.length > 0 && !backendIncidents.some((i) => i.id === selectedIncidentId)) {
+        setSelectedIncidentId(backendIncidents[0].id);
+      }
+      const audRes = await client.getAuditLogs();
+      if (audRes.ok && Array.isArray(audRes.data)) {
+        setAuditLogs(audRes.data as AuditLog[]);
+      }
+      notify(
+        `Python backend correlated ${backendIncidents.length} incident(s) (created: ${res.data.created?.length ?? 0}, updated: ${res.data.updated?.length ?? 0}).`,
+      );
+      return;
+    }
+
     const target = incidents.find((i) => i.id === incidentId);
     if (!target) return;
     const relatedEvents = events.filter((e) => target.alertIds.includes(e.eventId) || e.incidentId === incidentId);
@@ -639,7 +755,13 @@ export default function App() {
         {!sidebarCollapsed && (
           <div className="px-4 py-3 border-t border-slate-800 text-[11px] text-slate-400">
             HORIZON 2.0 · PS #07
-            <span className="block text-slate-500">Demo Mode · Synthetic Data</span>
+            <span className="block text-slate-500">
+              {settings.mode === 'demo'
+                ? 'Demo Mode · Synthetic Data'
+                : backendStatus.connected
+                  ? 'Backend Mode · FastAPI Connected'
+                  : 'Backend Mode · Disconnected'}
+            </span>
           </div>
         )}
       </aside>
@@ -702,6 +824,21 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`hidden sm:inline-flex items-center px-2.5 py-1 text-[11px] font-medium rounded border ${
+                settings.mode === 'demo'
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                  : backendStatus.connected
+                    ? 'bg-green-50 dark:bg-green-950/50 text-green-700 dark:text-green-300 border-green-300 dark:border-green-800'
+                    : 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-300 dark:border-red-800'
+              }`}
+            >
+              {settings.mode === 'demo'
+                ? 'Demo Mode'
+                : backendStatus.connected
+                  ? 'Backend Mode · Connected'
+                  : 'Backend Mode · Disconnected'}
+            </span>
             <button
               type="button"
               aria-label="Toggle color theme"
@@ -744,6 +881,22 @@ export default function App() {
           </div>
         )}
 
+        {settings.mode === 'backend' && !backendStatus.connected && (
+          <div className="px-6 py-2 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3">
+            <span>
+              Backend Mode is active, but the FastAPI service at <code className="font-mono">{settings.apiBaseUrl}</code> is unreachable.
+              {backendStatus.error ? ` (${backendStatus.error})` : ''} Synthetic browser data is not substituted.
+            </span>
+            <button
+              type="button"
+              onClick={() => syncFromBackend(settings.apiBaseUrl)}
+              className="px-2.5 py-1 text-[11px] font-medium bg-amber-200/70 dark:bg-amber-900/60 rounded hover:bg-amber-300/70 shrink-0"
+            >
+              Retry Connection
+            </button>
+          </div>
+        )}
+
         {toast && (
           <div className="fixed bottom-4 right-4 z-40 px-4 py-2.5 text-xs font-medium bg-slate-900 text-white border border-slate-700 rounded shadow-lg">
             {toast}
@@ -761,7 +914,13 @@ export default function App() {
               darkMode={settings.theme === 'dark'}
               mode={settings.mode}
               firestoreOnline={firestoreOnline}
-              backendStatusText={settings.mode === 'demo' ? 'Disconnected (Demo Mode)' : 'Configured'}
+              backendStatusText={
+                settings.mode === 'demo'
+                  ? 'Disconnected (Demo Mode)'
+                  : backendStatus.connected
+                    ? `Connected (FastAPI v${backendStatus.version || '0.2.0'})`
+                    : 'Disconnected (FastAPI Unreachable)'
+              }
               onNavigate={handleNavClick}
               onSelectIncident={setSelectedIncidentId}
             />

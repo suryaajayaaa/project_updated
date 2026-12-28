@@ -1,11 +1,17 @@
 from datetime import datetime, timezone
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from investigation.engine import InvestigationStore
+from investigation.models import (
+    EventsUploadRequest,
+    InvestigationRunRequest,
+    SecurityEventInput,
+)
 
 app = FastAPI(
     title="Adaptive Deception Mesh Backend",
-    version="0.1.0",
-    description="FastAPI backend for synthetic graph-based Adaptive Deception Mesh simulations.",
+    version="0.2.0",
+    description="FastAPI backend for synthetic graph-based Adaptive Deception Mesh investigation.",
 )
 
 ALLOWED_ORIGINS = [
@@ -25,13 +31,164 @@ app.add_middleware(
 )
 
 
+def create_seeded_store() -> InvestigationStore:
+    """Create an in-memory demonstration store seeded with synthetic SOC events."""
+    s = InvestigationStore()
+    seed_events = [
+        SecurityEventInput(
+            eventId="EVT-PY-1001",
+            timestamp="2026-12-28T04:10:00Z",
+            sourceIp="198.51.100.44",
+            destinationIp="10.20.4.12",
+            userId="alice.chen",
+            deviceId="DEV-WKSTN-07",
+            sessionId="SES-8812",
+            eventType="failed_login",
+            severity="Medium",
+            description="Repeated failed SSO authentication attempts from external IP.",
+            sourceSystem="Synthetic IdP",
+            evidenceOrigin="Observed Synthetic",
+        ),
+        SecurityEventInput(
+            eventId="EVT-PY-1002",
+            timestamp="2026-12-28T04:14:00Z",
+            sourceIp="198.51.100.44",
+            destinationIp="10.20.4.12",
+            userId="alice.chen",
+            deviceId="DEV-WKSTN-07",
+            sessionId="SES-8812",
+            eventType="unfamiliar_login",
+            severity="High",
+            description="Unfamiliar login origin accepted after prior authentication failures.",
+            sourceSystem="Synthetic Auth Gateway",
+            evidenceOrigin="Observed Synthetic",
+        ),
+        SecurityEventInput(
+            eventId="EVT-PY-1003",
+            timestamp="2026-12-28T04:18:00Z",
+            sourceIp="198.51.100.44",
+            destinationIp="10.20.8.90",
+            userId="alice.chen",
+            deviceId="DEV-WKSTN-07",
+            sessionId="SES-8812",
+            eventType="abnormal_api_access",
+            severity="High",
+            description="High-frequency directory enumeration API calls.",
+            sourceSystem="Synthetic API Telemetry",
+            evidenceOrigin="Observed Synthetic",
+        ),
+        SecurityEventInput(
+            eventId="EVT-PY-1004",
+            timestamp="2026-12-28T04:22:00Z",
+            sourceIp="198.51.100.44",
+            destinationIp="10.20.9.50",
+            userId="alice.chen",
+            deviceId="DEV-WKSTN-07",
+            sessionId="SES-8812",
+            eventType="suspicious_resource_access",
+            severity="Critical",
+            description="Attempted access to restricted internal customer database endpoint.",
+            sourceSystem="Synthetic Endpoint Sensor",
+            evidenceOrigin="Observed Synthetic",
+        ),
+    ]
+    s.ingest_batch(seed_events)
+    s.run_investigation()
+    return s
+
+
+store = create_seeded_store()
+
+
 @app.get("/api/health")
 def get_health():
-    """Health check endpoint matching the frontend createFastApiClient().getHealth() contract."""
+    """Health check endpoint matching createFastApiClient().getHealth()."""
     return {
         "status": "ok",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "service": "adaptive-deception-mesh-backend",
         "mode": "synthetic-simulation",
+        "storage": "in-memory-demonstration-store",
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@app.get("/api/dashboard/summary")
+def get_dashboard_summary():
+    return store.get_dashboard_summary()
+
+
+@app.get("/api/events")
+def get_events():
+    return [ev.model_dump() for ev in store.events]
+
+
+@app.post("/api/events", status_code=status.HTTP_201_CREATED)
+def create_event(event: SecurityEventInput, response: Response):
+    result = store.ingest_event(event)
+    if result.isDuplicate:
+        response.status_code = status.HTTP_200_OK
+    return result.model_dump()
+
+
+@app.post("/api/events/upload")
+def upload_events(payload: EventsUploadRequest):
+    return store.ingest_batch(payload.events)
+
+
+@app.post("/api/investigation/run")
+def run_investigation(payload: InvestigationRunRequest | None = None):
+    req = payload or InvestigationRunRequest()
+    result = store.run_investigation(
+        event_ids=req.event_ids or None,
+        correlation_window_minutes=req.correlation_window_minutes,
+    )
+    return {
+        "incidents": [inc.model_dump() for inc in result["incidents"]],
+        "created": result["created"],
+        "updated": result["updated"],
+        "graphs": result["graphs"],
+    }
+
+
+@app.get("/api/incidents")
+def get_incidents():
+    return [inc.model_dump() for inc in store.incidents.values()]
+
+
+@app.get("/api/incidents/{incident_id}")
+def get_incident_by_id(incident_id: str):
+    inc = store.incidents.get(incident_id)
+    if not inc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Incident '{incident_id}' not found.",
+        )
+    return inc.model_dump()
+
+
+@app.get("/api/incidents/{incident_id}/graph")
+def get_incident_graph(incident_id: str):
+    graph = store.graphs.get(incident_id)
+    if not graph:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Graph for incident '{incident_id}' not found.",
+        )
+    return graph.model_dump()
+
+
+@app.get("/api/incidents/{incident_id}/timeline")
+def get_incident_timeline(incident_id: str):
+    timeline = store.get_timeline(incident_id)
+    if timeline is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Timeline for incident '{incident_id}' not found.",
+        )
+    return [item.model_dump() for item in timeline]
+
+
+@app.get("/api/audit/logs")
+def get_audit_logs():
+    return [log.model_dump() for log in store.audit_logs]

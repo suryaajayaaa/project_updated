@@ -110,10 +110,20 @@ export function createFastApiClient(baseUrl: string) {
         method: 'POST',
         body: JSON.stringify({ events }),
       }),
-    runInvestigation: (eventIds?: string[]) =>
-      requestJson<Record<string, unknown>>(baseUrl, '/api/investigation/run', {
+    runInvestigation: (eventIds?: string[], correlationWindowMinutes?: number) =>
+      requestJson<{
+        incidents: unknown[];
+        created: string[];
+        updated: string[];
+        graphs: Record<string, unknown>;
+      }>(baseUrl, '/api/investigation/run', {
         method: 'POST',
-        body: JSON.stringify({ event_ids: eventIds ?? [] }),
+        body: JSON.stringify({
+          event_ids: eventIds ?? [],
+          ...(correlationWindowMinutes !== undefined
+            ? { correlation_window_minutes: correlationWindowMinutes }
+            : {}),
+        }),
       }),
     getIncidents: () => requestJson<unknown[]>(baseUrl, '/api/incidents'),
     getIncidentById: (id: string) =>
