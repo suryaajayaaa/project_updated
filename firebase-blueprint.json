@@ -1,0 +1,383 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "User Public Profile",
+      "description": "Non-sensitive analyst display profile.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["analyst"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "User Private Info",
+      "description": "Isolated PII document for authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "WorkspacePreferences": {
+      "title": "Workspace Preferences",
+      "description": "Per-user SOC platform preferences and simulation thresholds.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["demo", "backend"]
+        },
+        "apiBaseUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 256
+        },
+        "correlationWindowMinutes": {
+          "type": "number"
+        },
+        "suspicionMonitorMax": {
+          "type": "number"
+        },
+        "suspicionInvestigateMax": {
+          "type": "number"
+        },
+        "maxDecoyNodes": {
+          "type": "number"
+        },
+        "maxFeedbackLoops": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "theme",
+        "mode",
+        "apiBaseUrl",
+        "correlationWindowMinutes",
+        "suspicionMonitorMax",
+        "suspicionInvestigateMax",
+        "maxDecoyNodes",
+        "maxFeedbackLoops",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedIncident": {
+      "title": "Saved Incident",
+      "description": "Persisted incident status, scores, and analyst notes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "incidentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Open", "Investigating", "Contained", "Closed"]
+        },
+        "severityScore": {
+          "type": "number"
+        },
+        "severityClass": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High", "Critical"]
+        },
+        "suspicionScore": {
+          "type": "number"
+        },
+        "evidenceConfidence": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High"]
+        },
+        "selectedStrategy": {
+          "type": "string",
+          "enum": ["LURE", "DELAY", "REDIRECT", "EXPAND", "MODIFY", "NO ACTION"]
+        },
+        "analystNotes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "incidentId",
+        "title",
+        "status",
+        "severityScore",
+        "severityClass",
+        "suspicionScore",
+        "evidenceConfidence",
+        "selectedStrategy",
+        "analystNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InvestigationReportRecord": {
+      "title": "Investigation Report Record",
+      "description": "Saved offline template or AI-assisted investigation report.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "incidentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "engine": {
+          "type": "string",
+          "enum": ["offline-template", "gemini-helium"]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "markdownContent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "reportId",
+        "incidentId",
+        "title",
+        "engine",
+        "summary",
+        "markdownContent",
+        "createdAt"
+      ]
+    },
+    "DeceptionDecisionRecord": {
+      "title": "Deception Decision Record",
+      "description": "Persisted adaptive deception decision evaluation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "decisionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "incidentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "strategy": {
+          "type": "string",
+          "enum": ["LURE", "DELAY", "REDIRECT", "EXPAND", "MODIFY", "NO ACTION"]
+        },
+        "suspicionScore": {
+          "type": "number"
+        },
+        "safetyStatus": {
+          "type": "string",
+          "enum": ["Passed", "Rejected", "Skipped"]
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "executionStatus": {
+          "type": "string",
+          "enum": ["Simulated", "Blocked", "No Action"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "decisionId",
+        "incidentId",
+        "strategy",
+        "suspicionScore",
+        "safetyStatus",
+        "explanation",
+        "executionStatus",
+        "createdAt"
+      ]
+    },
+    "AuditLogRecord": {
+      "title": "Audit Log Record",
+      "description": "Append-only operational audit record owned by the analyst.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "logId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Success", "Warning", "Error", "Info"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "logId", "category", "description", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/public/{docId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public analyst profile document (profile)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII info document (info)."
+    },
+    "/workspaces/{userId}/settings/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspacePreferences" },
+      "description": "Per-user workspace preferences (preferences)."
+    },
+    "/workspaces/{userId}/savedIncidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/SavedIncident" },
+      "description": "Per-user saved incident investigations."
+    },
+    "/workspaces/{userId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/InvestigationReportRecord" },
+      "description": "Per-user generated investigation reports."
+    },
+    "/workspaces/{userId}/decisions/{decisionId}": {
+      "schema": { "$ref": "#/entities/DeceptionDecisionRecord" },
+      "description": "Per-user adaptive deception decision history."
+    },
+    "/workspaces/{userId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "Per-user operational audit log records."
+    }
+  }
+}

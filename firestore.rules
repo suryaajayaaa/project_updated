@@ -1,0 +1,300 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEntityId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        (request.auth.token.email == 'ajayhacker9345@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role is string && data.role == 'analyst'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspacePreferences(data) {
+      return data.keys().hasAll([
+          'ownerId', 'theme', 'mode', 'apiBaseUrl', 'correlationWindowMinutes',
+          'suspicionMonitorMax', 'suspicionInvestigateMax', 'maxDecoyNodes',
+          'maxFeedbackLoops', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'theme', 'mode', 'apiBaseUrl', 'correlationWindowMinutes',
+          'suspicionMonitorMax', 'suspicionInvestigateMax', 'maxDecoyNodes',
+          'maxFeedbackLoops', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.theme is string && data.theme in ['light', 'dark']
+        && data.mode is string && data.mode in ['demo', 'backend']
+        && data.apiBaseUrl is string && data.apiBaseUrl.size() <= 256
+        && data.correlationWindowMinutes is number && data.correlationWindowMinutes >= 1 && data.correlationWindowMinutes <= 1440
+        && data.suspicionMonitorMax is number && data.suspicionMonitorMax >= 0 && data.suspicionMonitorMax <= 100
+        && data.suspicionInvestigateMax is number && data.suspicionInvestigateMax >= 0 && data.suspicionInvestigateMax <= 100
+        && data.suspicionMonitorMax <= data.suspicionInvestigateMax
+        && data.maxDecoyNodes is number && data.maxDecoyNodes >= 1 && data.maxDecoyNodes <= 200
+        && data.maxFeedbackLoops is number && data.maxFeedbackLoops >= 1 && data.maxFeedbackLoops <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedIncident(data) {
+      return data.keys().hasAll([
+          'ownerId', 'incidentId', 'title', 'status', 'severityScore',
+          'severityClass', 'suspicionScore', 'evidenceConfidence',
+          'selectedStrategy', 'analystNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'incidentId', 'title', 'status', 'severityScore',
+          'severityClass', 'suspicionScore', 'evidenceConfidence',
+          'selectedStrategy', 'analystNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.incidentId is string && isValidEntityId(data.incidentId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.status is string && data.status in ['Open', 'Investigating', 'Contained', 'Closed']
+        && data.severityScore is number && data.severityScore >= 0 && data.severityScore <= 100
+        && data.severityClass is string && data.severityClass in ['Low', 'Medium', 'High', 'Critical']
+        && data.suspicionScore is number && data.suspicionScore >= 0 && data.suspicionScore <= 100
+        && data.evidenceConfidence is string && data.evidenceConfidence in ['Low', 'Medium', 'High']
+        && data.selectedStrategy is string && data.selectedStrategy in ['LURE', 'DELAY', 'REDIRECT', 'EXPAND', 'MODIFY', 'NO ACTION']
+        && data.analystNotes is string && data.analystNotes.size() <= 4000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvestigationReport(data) {
+      return data.keys().hasAll([
+          'ownerId', 'reportId', 'incidentId', 'title', 'engine',
+          'summary', 'markdownContent', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'reportId', 'incidentId', 'title', 'engine',
+          'summary', 'markdownContent', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.reportId is string && isValidEntityId(data.reportId)
+        && data.incidentId is string && isValidEntityId(data.incidentId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.engine is string && data.engine in ['offline-template', 'gemini-helium']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1000
+        && data.markdownContent is string && data.markdownContent.size() >= 1 && data.markdownContent.size() <= 40000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDeceptionDecision(data) {
+      return data.keys().hasAll([
+          'ownerId', 'decisionId', 'incidentId', 'strategy', 'suspicionScore',
+          'safetyStatus', 'explanation', 'executionStatus', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'decisionId', 'incidentId', 'strategy', 'suspicionScore',
+          'safetyStatus', 'explanation', 'executionStatus', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.decisionId is string && isValidEntityId(data.decisionId)
+        && data.incidentId is string && isValidEntityId(data.incidentId)
+        && data.strategy is string && data.strategy in ['LURE', 'DELAY', 'REDIRECT', 'EXPAND', 'MODIFY', 'NO ACTION']
+        && data.suspicionScore is number && data.suspicionScore >= 0 && data.suspicionScore <= 100
+        && data.safetyStatus is string && data.safetyStatus in ['Passed', 'Rejected', 'Skipped']
+        && data.explanation is string && data.explanation.size() >= 1 && data.explanation.size() <= 1000
+        && data.executionStatus is string && data.executionStatus in ['Simulated', 'Blocked', 'No Action']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['ownerId', 'logId', 'category', 'description', 'status', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'logId', 'category', 'description', 'status', 'createdAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.logId is string && isValidEntityId(data.logId)
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 500
+        && data.status is string && data.status in ['Success', 'Warning', 'Error', 'Info']
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Read-only admin marker (managed outside client SDK)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Split Collection: Public Analyst Profile
+    match /users/{userId}/public/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'profile'
+        && isValidUserPublicProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'profile'
+        && isValidUserPublicProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Split Collection: Isolated Private PII
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'info'
+        && isValidUserPrivateInfo(incoming())
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'info'
+        && isValidUserPrivateInfo(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().email == request.auth.token.email
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Workspace Preferences
+    match /workspaces/{userId}/settings/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'preferences'
+        && isValidWorkspacePreferences(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isOwner(userId) && isValidId(userId) && isValidId(docId) && docId == 'preferences'
+        && isValidWorkspacePreferences(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'theme', 'mode', 'apiBaseUrl', 'correlationWindowMinutes',
+          'suspicionMonitorMax', 'suspicionInvestigateMax', 'maxDecoyNodes',
+          'maxFeedbackLoops', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Saved Incidents
+    match /workspaces/{userId}/savedIncidents/{incidentId} {
+      allow get: if isValidId(userId) && isValidEntityId(incidentId) && (isOwner(userId) || isAdmin());
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidEntityId(incidentId)
+        && isValidSavedIncident(incoming())
+        && incoming().incidentId == incidentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && isValidEntityId(incidentId)
+        && isValidSavedIncident(incoming())
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && existing().status != 'Closed'
+            && incoming().ownerId == existing().ownerId
+            && incoming().incidentId == existing().incidentId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['analystNotes', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'severityScore', 'severityClass', 'suspicionScore',
+                'evidenceConfidence', 'selectedStrategy', 'analystNotes', 'updatedAt'
+              ])
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(userId) && isValidEntityId(incidentId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Investigation Reports (append-only; owner can delete)
+    match /workspaces/{userId}/reports/{reportId} {
+      allow get: if isValidId(userId) && isValidEntityId(reportId) && (isOwner(userId) || isAdmin());
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidEntityId(reportId)
+        && isValidInvestigationReport(incoming())
+        && incoming().reportId == reportId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(userId) && isValidEntityId(reportId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Deception Decisions (append-only; owner can delete)
+    match /workspaces/{userId}/decisions/{decisionId} {
+      allow get: if isValidId(userId) && isValidEntityId(decisionId) && (isOwner(userId) || isAdmin());
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidEntityId(decisionId)
+        && isValidDeceptionDecision(incoming())
+        && incoming().decisionId == decisionId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(userId) && isValidEntityId(decisionId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Audit Logs (append-only; owner can delete)
+    match /workspaces/{userId}/auditLogs/{logId} {
+      allow get: if isValidId(userId) && isValidEntityId(logId) && (isOwner(userId) || isAdmin());
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isOwner(userId) && isValidId(userId) && isValidEntityId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().logId == logId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(userId) && isValidEntityId(logId) && (isOwner(userId) || isAdmin());
+    }
+  }
+}

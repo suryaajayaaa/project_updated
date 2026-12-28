@@ -1,0 +1,6 @@
+{
+  "name": "Adaptive Deception Mesh",
+  "description": "Enterprise SOC alert investigation and dual-graph adaptive cyber deception platform for HORIZON 2.0 PS #07.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
