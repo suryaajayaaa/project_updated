@@ -155,6 +155,7 @@ export function createFastApiClient(baseUrl: string) {
         method: 'POST',
         body: JSON.stringify({ incident_id: incidentId, resource_id: resourceId }),
       }),
+    getReports: () => requestJson<unknown[]>(baseUrl, '/api/reports'),
     generateReport: (incidentId: string) =>
       requestJson<Record<string, unknown>>(baseUrl, `/api/reports/${encodeURIComponent(incidentId)}`, {
         method: 'POST',

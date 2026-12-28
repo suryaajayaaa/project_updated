@@ -1,8 +1,10 @@
 """Modular Python Investigation Engine & In-Memory Demonstration Store."""
 
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 from investigation.graph_a import build_graph_a
+if TYPE_CHECKING:
+    from db.repository import SQLiteRepository
 from investigation.models import (
     AttackStep,
     AuditLog,
@@ -159,7 +161,8 @@ def build_recommendations(band: str, confidence: ConfidenceLevel) -> List[str]:
 class InvestigationStore:
     """In-memory demonstration store for events, incidents, Graph A, and audit logs."""
 
-    def __init__(self) -> None:
+    def __init__(self, repo: Optional["SQLiteRepository"] = None) -> None:
+        self.repo = repo
         self.events: List[SecurityEvent] = []
         self.event_index: Dict[str, SecurityEvent] = {}
         self.incidents: Dict[str, Incident] = {}
@@ -168,6 +171,35 @@ class InvestigationStore:
         self._audit_signatures: set[Tuple[str, str]] = set()
         self._incident_seq = 1000
         self._audit_seq = 0
+        if self.repo is not None:
+            self._load_from_repo()
+
+    def _load_from_repo(self) -> None:
+        assert self.repo is not None
+        for ev_dict in self.repo.load_events():
+            ev = SecurityEvent(**ev_dict)
+            self.events.append(ev)
+            if not ev.isDuplicate and ev.eventId not in self.event_index:
+                self.event_index[ev.eventId] = ev
+        for inc_dict in self.repo.load_incidents():
+            inc = Incident(**inc_dict)
+            self.incidents[inc.id] = inc
+            try:
+                num = int(inc.id.split("-")[-1])
+                self._incident_seq = max(self._incident_seq, num)
+            except ValueError:
+                pass
+        for inc_id, g_dict in self.repo.load_graphs_a().items():
+            self.graphs[inc_id] = GraphData(**g_dict)
+        for log_dict in self.repo.load_audit_logs():
+            entry = AuditLog(**log_dict)
+            self.audit_logs.append(entry)
+            self._audit_signatures.add((entry.category, entry.description))
+            try:
+                num = int(entry.logId.split("-")[-1])
+                self._audit_seq = max(self._audit_seq, num)
+            except ValueError:
+                pass
 
     def _record_audit(self, category: str, description: str, status: str = "Info") -> Optional[AuditLog]:
         """Record an audit log entry while preventing duplicate entries for identical state."""
@@ -184,6 +216,8 @@ class InvestigationStore:
             status=status,  # type: ignore[arg-type]
         )
         self.audit_logs.insert(0, entry)
+        if self.repo is not None:
+            self.repo.save_audit_log(entry.model_dump())
         return entry
 
     def ingest_event(self, raw: SecurityEventInput) -> SecurityEvent:
@@ -191,6 +225,8 @@ class InvestigationStore:
         if normalized.eventId in self.event_index:
             dup = normalized.model_copy(update={"isDuplicate": True})
             self.events.append(dup)
+            if self.repo is not None:
+                self.repo.save_event(dup.model_dump())
             self._record_audit(
                 "Duplicate Detection",
                 f"Duplicate event {dup.eventId} ignored during correlation.",
@@ -200,6 +236,8 @@ class InvestigationStore:
 
         self.event_index[normalized.eventId] = normalized
         self.events.append(normalized)
+        if self.repo is not None:
+            self.repo.save_event(normalized.model_dump())
         self._record_audit(
             "Ingestion",
             f"Ingested synthetic event {normalized.eventId} ({normalized.eventType}).",
@@ -301,6 +339,9 @@ class InvestigationStore:
         )
         self.incidents[updated.id] = updated
         self.graphs[updated.id] = build_graph_a(updated, inc_events)
+        if self.repo is not None:
+            self.repo.save_incident(updated.model_dump())
+            self.repo.save_graph_a(updated.id, self.graphs[updated.id].model_dump())
         return updated
 
     def run_investigation(

@@ -726,7 +726,29 @@ export default function App() {
     recordAudit('Settings', `Updated preferences (theme: ${next.theme}, mode: ${next.mode}).`, 'Info');
   };
 
-  const handleScenarioStep = (scenario: SimulationScenario, action: string) => {
+  const handleScenarioStep = async (scenario: SimulationScenario, action: string) => {
+    if (settings.mode === 'backend') {
+      if (action === 'load') {
+        const client = createFastApiClient(settings.apiBaseUrl);
+        const res = await client.runSimulation(scenario.id);
+        if (!res.ok) {
+          notify(`Backend simulation error: ${res.error || 'Failed to run scenario.'}`);
+          return;
+        }
+        await syncFromBackend(settings.apiBaseUrl);
+        notify(`Backend ran simulation scenario "${scenario.name}".`);
+      } else if (action === 'report') {
+        const client = createFastApiClient(settings.apiBaseUrl);
+        const res = await client.generateReport(selectedIncidentId);
+        if (res.ok && res.data) {
+          const rpt = res.data as unknown as InvestigationReport;
+          setReports((prev) => [rpt, ...prev.filter((p) => p.reportId !== rpt.reportId)]);
+          notify(`Backend generated report ${rpt.reportId}.`);
+        }
+      }
+      return;
+    }
+
     if (action === 'load') {
       handleAddEvents(scenario.events, `Scenario: ${scenario.name}`);
     } else if (action === 'investigate' || action === 'graphA' || action === 'suspicion') {

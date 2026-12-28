@@ -21,3 +21,9 @@ backend/venv/
 *.pem
 *.key
 *serviceAccount*.json
+
+# Local SQLite databases & generated report exports
+*.db
+*.sqlite
+*.sqlite3
+backend/data/

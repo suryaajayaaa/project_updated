@@ -24,10 +24,21 @@ class TelemetryService:
 
     def __init__(self, inv_store: InvestigationStore, deception_mgr: DeceptionManager) -> None:
         self.inv_store = inv_store
+        self.repo = inv_store.repo
         self.deception_mgr = deception_mgr
         self.records: List[DecoyTelemetryRecord] = []
         self._seen_keys: set[Tuple[str, str, str]] = set()
         self._seq = 0
+        if self.repo is not None:
+            for t_dict in self.repo.load_telemetry():
+                rec = DecoyTelemetryRecord(**t_dict)
+                self.records.append(rec)
+                self._seen_keys.add((rec.incidentId, rec.resourceId, rec.graphVersion))
+                try:
+                    num = int(rec.telemetryId.split("-")[-1])
+                    self._seq = max(self._seq, num)
+                except ValueError:
+                    pass
 
     @staticmethod
     def _extract_resource_id(raw_resource: str) -> str:
@@ -128,6 +139,8 @@ class TelemetryService:
 
         self._seen_keys.add(dedup_key)
         self.records.insert(0, record)
+        if self.repo is not None:
+            self.repo.save_telemetry(record.model_dump())
         self.inv_store._record_audit(
             "Decoy Telemetry",
             f"Simulated {tel_id} on {resource_id} ({graph_version}) merged into Graph A for {inc.id}.",

@@ -16,10 +16,28 @@ class DeceptionManager:
 
     def __init__(self, inv_store: InvestigationStore) -> None:
         self.inv_store = inv_store
+        self.repo = inv_store.repo
         self.graph_b: nx.MultiDiGraph = create_baseline_graph_b()
-        baseline_payload = graph_b_to_payload(self.graph_b)
-        self.snapshots: List[GraphSnapshot] = [
-            GraphSnapshot(
+        self.snapshots: List[GraphSnapshot] = []
+        self.decisions: List[DeceptionDecision] = []
+        self._decision_seq = 0
+
+        if self.repo is not None:
+            saved_snaps = self.repo.load_snapshots()
+            saved_decs = self.repo.load_decisions()
+            if saved_snaps:
+                self.snapshots = [GraphSnapshot(**s) for s in saved_snaps]
+                self.graph_b = self._rebuild_graph_from_payload(self.snapshots[-1].graph)
+            if saved_decs:
+                self.decisions = [DeceptionDecision(**d) for d in saved_decs]
+                self._decision_seq = max(
+                    (int(d.decisionId.split("-")[-1]) for d in self.decisions if d.decisionId.startswith("DEC-")),
+                    default=0,
+                )
+
+        if not self.snapshots:
+            baseline_payload = graph_b_to_payload(self.graph_b)
+            baseline_snap = GraphSnapshot(
                 snapshotId="SNAP-001",
                 label="Baseline Synthetic Environment",
                 timestamp=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -34,9 +52,34 @@ class DeceptionManager:
                 edgeDelta=0,
                 summary="Initial isolated synthetic organizational environment (10 nodes, 9 relationships).",
             )
-        ]
-        self.decisions: List[DeceptionDecision] = []
-        self._decision_seq = 0
+            self.snapshots.append(baseline_snap)
+            if self.repo is not None:
+                self.repo.save_snapshot(baseline_snap.model_dump())
+
+    @staticmethod
+    def _rebuild_graph_from_payload(payload: GraphBData) -> nx.MultiDiGraph:
+        g = nx.MultiDiGraph()
+        for n in payload.nodes:
+            g.add_node(
+                n.id,
+                label=n.label,
+                type=n.type,
+                x=n.x,
+                y=n.y,
+                highlight=n.highlight,
+                attributes=dict(n.attributes),
+            )
+        for e in payload.edges:
+            g.add_edge(
+                e.source,
+                e.target,
+                key=e.id,
+                id=e.id,
+                label=e.label,
+                highlight=e.highlight,
+                attributes=dict(e.attributes) if e.attributes else None,
+            )
+        return g
 
     def get_current_graph(self) -> GraphBData:
         return graph_b_to_payload(self.graph_b)
@@ -87,6 +130,9 @@ class DeceptionManager:
         self.graph_b = new_graph
         self.snapshots.append(new_snap)
         self.decisions.insert(0, decision)
+        if self.repo is not None:
+            self.repo.save_snapshot(new_snap.model_dump())
+            self.repo.save_decision(decision.model_dump())
 
         if decision.executionStatus == "Simulated":
             self.inv_store.incidents[inc.id] = inc.model_copy(

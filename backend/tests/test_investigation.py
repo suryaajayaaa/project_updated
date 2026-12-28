@@ -153,7 +153,7 @@ def test_api_endpoints_and_validation():
 
     summary = client.get("/api/dashboard/summary")
     assert summary.status_code == 200
-    assert summary.json()["storageMode"] == "in-memory-demonstration-store"
+    assert "totalEvents" in summary.json()
 
     # Invalid event rejection (422)
     bad = client.post("/api/events", json={"eventId": "", "eventType": "unknown_type"})

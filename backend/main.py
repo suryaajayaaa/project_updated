@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from db.repository import SQLiteRepository
 from deception.manager import DeceptionManager
 from deception.models import DeceptionEvaluateRequest, DeceptionExecuteRequest
 from investigation.engine import InvestigationStore
@@ -9,6 +10,7 @@ from investigation.models import (
     InvestigationRunRequest,
     SecurityEventInput,
 )
+from reports.generator import build_offline_report
 from simulation.controller import SCENARIOS, FeedbackController, SimulationRunRequest
 from telemetry.models import TelemetrySimulateRequest
 from telemetry.service import TelemetryService
@@ -36,9 +38,11 @@ app.add_middleware(
 )
 
 
-def create_seeded_store() -> InvestigationStore:
-    """Create an in-memory demonstration store seeded with synthetic SOC events."""
-    s = InvestigationStore()
+def create_seeded_store(repo: SQLiteRepository | None = None) -> InvestigationStore:
+    """Create an investigation store, seeding only when the repository is empty."""
+    s = InvestigationStore(repo=repo)
+    if repo is not None and not repo.is_empty():
+        return s
     seed_events = [
         SecurityEventInput(
             eventId="EVT-PY-1001",
@@ -102,7 +106,8 @@ def create_seeded_store() -> InvestigationStore:
     return s
 
 
-store = create_seeded_store()
+repo = SQLiteRepository()
+store = create_seeded_store(repo)
 deception_manager = DeceptionManager(store)
 telemetry_service = TelemetryService(store, deception_manager)
 feedback_controller = FeedbackController(store, deception_manager, telemetry_service)
@@ -113,10 +118,11 @@ def get_health():
     """Health check endpoint matching createFastApiClient().getHealth()."""
     return {
         "status": "ok",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "service": "adaptive-deception-mesh-backend",
         "mode": "synthetic-simulation",
-        "storage": "in-memory-demonstration-store",
+        "storage": f"sqlite:{repo.db_path}",
+        "schemaVersion": repo.get_schema_version(),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -300,8 +306,53 @@ def stop_simulation():
 @app.post("/api/simulation/reset")
 def reset_simulation():
     global store, deception_manager, telemetry_service, feedback_controller
-    store = create_seeded_store()
+    repo.clear_all()
+    store = create_seeded_store(repo)
     deception_manager = DeceptionManager(store)
     telemetry_service = TelemetryService(store, deception_manager)
     feedback_controller = FeedbackController(store, deception_manager, telemetry_service)
-    return {"status": "reset", "storage": "in-memory-demonstration-store"}
+    return {"status": "reset", "storage": f"sqlite:{repo.db_path}"}
+
+
+@app.get("/api/reports")
+def list_reports():
+    return repo.load_reports()
+
+
+@app.post("/api/reports/{incident_id}")
+def generate_report(incident_id: str):
+    inc = store.incidents.get(incident_id)
+    if not inc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Incident '{incident_id}' not found.",
+        )
+    existing = repo.load_reports()
+    report = build_offline_report(
+        incident=inc,
+        events=store.events,
+        decisions=deception_manager.decisions,
+        snapshots=deception_manager.snapshots,
+        telemetry=telemetry_service.records,
+        cycle_history=[c.model_dump() for c in feedback_controller.cycle_history],
+        report_seq=len(existing) + 1,
+    )
+    report_dict = report.model_dump()
+    repo.save_report(report_dict)
+    store._record_audit(
+        "Report Generation",
+        f"Generated offline-template report {report.reportId} for {inc.id}.",
+        "Success",
+    )
+    return report_dict
+
+
+@app.get("/api/reports/{incident_id}")
+def get_report(incident_id: str):
+    reports = repo.load_reports(incident_id=incident_id)
+    if not reports:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No report found for incident '{incident_id}'.",
+        )
+    return reports[0]
