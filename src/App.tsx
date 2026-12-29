@@ -429,7 +429,7 @@ export default function App() {
 
   const handleAddEvents = async (newEvents: SecurityEvent[], sourceLabel: string) => {
     if (settings.mode === 'backend') {
-      const client = createFastApiClient(settings.apiBaseUrl);
+      const client = createFastApiClient(settings.apiBaseUrl, getAuthToken);
       const res = await client.uploadEvents(newEvents);
       if (!res.ok) {
         setBackendStatus({ connected: false, error: res.error || 'Backend upload failed.' });
@@ -465,7 +465,7 @@ export default function App() {
 
   const handleRunInvestigation = async (incidentId: string) => {
     if (settings.mode === 'backend') {
-      const client = createFastApiClient(settings.apiBaseUrl);
+      const client = createFastApiClient(settings.apiBaseUrl, getAuthToken);
       const res = await client.runInvestigation(undefined, settings.correlationWindowMinutes);
       if (!res.ok || !res.data) {
         setBackendStatus({ connected: false, error: res.error || 'Backend investigation failed.' });
@@ -567,7 +567,7 @@ export default function App() {
 
   const handleExecuteStrategy = async (strategy: DeceptionStrategy, forceUnsafe = false) => {
     if (settings.mode === 'backend') {
-      const client = createFastApiClient(settings.apiBaseUrl);
+      const client = createFastApiClient(settings.apiBaseUrl, getAuthToken);
       const res = await client.executeDeception(selectedIncidentId, strategy, forceUnsafe);
       if (!res.ok || !res.data) {
         setBackendStatus({ connected: false, error: res.error || 'Backend deception execution failed.' });
@@ -640,7 +640,7 @@ export default function App() {
 
   const handleSimulateTelemetry = async (incidentId: string, resourceId: string) => {
     if (settings.mode === 'backend') {
-      const client = createFastApiClient(settings.apiBaseUrl);
+      const client = createFastApiClient(settings.apiBaseUrl, getAuthToken);
       const res = await client.simulateTelemetry(incidentId, resourceId);
       if (!res.ok || !res.data) {
         notify(`Backend telemetry error: ${res.error || 'Unable to simulate telemetry.'}`);

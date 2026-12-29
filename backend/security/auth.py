@@ -5,14 +5,17 @@ from dataclasses import dataclass
 import os
 import time
 from typing import Deque, Dict, Optional
+from cryptography.x509 import load_pem_x509_certificate
 from fastapi import Depends, HTTPException, Request, status
 import httpx
+import jwt
 
 FIREBASE_PROJECT_ID = os.environ.get("FIREBASE_PROJECT_ID", "sublime-yucca-wtpdm")
 GOOGLE_CERTS_URL = (
     "https://www.googleapis.com/robot/v1/metadata/x509/"
     "securetoken@system.gserviceaccount.com"
 )
+_CERTS_CACHE: Dict[str, object] = {"certs": {}, "expires_at": 0.0}
 
 
 @dataclass(frozen=True)
@@ -27,71 +30,84 @@ def is_auth_required() -> bool:
     return os.environ.get("FIREBASE_AUTH_REQUIRED", "false").strip().lower() == "true"
 
 
-def _decode_unverified_jwt_parts(token: str) -> tuple[dict, dict]:
-    """Decode JWT header and payload for claim inspection."""
-    import base64
-    import json
+def _get_google_public_certs() -> Dict[str, str]:
+    """Fetch and cache Google's public x509 certificates for Firebase ID tokens."""
+    now = time.time()
+    cached = _CERTS_CACHE.get("certs")
+    if isinstance(cached, dict) and cached and now < float(_CERTS_CACHE.get("expires_at", 0.0)):
+        return cached
 
-    parts = token.split(".")
-    if len(parts) != 3:
-        raise ValueError("Malformed JWT")
+    try:
+        resp = httpx.get(GOOGLE_CERTS_URL, timeout=5.0)
+        resp.raise_for_status()
+        certs = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Unable to fetch Google public certificates for token verification: {exc}",
+        ) from exc
 
-    def _b64_json(segment: str) -> dict:
-        padded = segment + "=" * (-len(segment) % 4)
-        return json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-
-    return _b64_json(parts[0]), _b64_json(parts[1])
+    _CERTS_CACHE["certs"] = certs
+    _CERTS_CACHE["expires_at"] = now + 300.0
+    return certs
 
 
 def verify_firebase_token(token: str) -> AuthContext:
-    """Verify Firebase ID token claims against project ID and expiration."""
+    """Cryptographically verify a Firebase ID token (RS256) against Google's x509 certs."""
     try:
-        header, payload = _decode_unverified_jwt_parts(token)
-    except Exception as exc:
+        header = jwt.get_unverified_header(token)
+    except jwt.InvalidTokenError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid Firebase ID token format: {exc}",
+            detail=f"Invalid Firebase ID token header: {exc}",
         ) from exc
 
-    now = int(time.time())
-    if payload.get("aud") != FIREBASE_PROJECT_ID:
+    kid = header.get("kid")
+    if not kid or not isinstance(kid, str):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token audience does not match Firebase project.",
+            detail="Firebase ID token is missing key ID (kid).",
         )
-    expected_iss = f"https://securetoken.google.com/{FIREBASE_PROJECT_ID}"
-    if payload.get("iss") != expected_iss:
+
+    certs = _get_google_public_certs()
+    pem = certs.get(kid)
+    if not pem:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token issuer does not match Firebase project.",
+            detail="Token key ID (kid) is not recognized by Google.",
         )
-    if not payload.get("sub") or not isinstance(payload.get("sub"), str):
+
+    try:
+        public_key = load_pem_x509_certificate(pem.encode("utf-8")).public_key()
+        expected_iss = f"https://securetoken.google.com/{FIREBASE_PROJECT_ID}"
+        payload = jwt.decode(
+            token,
+            public_key,
+            algorithms=["RS256"],
+            audience=FIREBASE_PROJECT_ID,
+            issuer=expected_iss,
+            options={"require": ["exp", "iat", "sub", "aud", "iss"]},
+        )
+    except jwt.ExpiredSignatureError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Firebase ID token has expired.",
+        ) from exc
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Invalid Firebase ID token signature or claims: {exc}",
+        ) from exc
+
+    sub = payload.get("sub")
+    if not sub or not isinstance(sub, str):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token subject (uid) is missing.",
         )
-    if int(payload.get("exp", 0)) <= now:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Firebase ID token has expired.",
-        )
-
-    # Confirm key ID exists in Google's public x509 cert set when kid is present
-    kid = header.get("kid")
-    if kid:
-        try:
-            resp = httpx.get(GOOGLE_CERTS_URL, timeout=3.0)
-            if resp.status_code == 200 and kid not in resp.json():
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Token key ID (kid) is not recognized by Google.",
-                )
-        except httpx.HTTPError:
-            # Offline/sandbox fallback: claim checks above still enforced
-            pass
 
     return AuthContext(
-        uid=str(payload["sub"]),
+        uid=sub,
         email=payload.get("email"),
         email_verified=bool(payload.get("email_verified", False)),
         is_anonymous=False,

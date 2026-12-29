@@ -12,6 +12,29 @@ export interface BackendConfig {
   apiBaseUrl: string;
 }
 
+export function isTrustedBackendUrl(baseUrl: string): boolean {
+  const clean = baseUrl.trim();
+  if (!clean || clean.startsWith('/')) return true;
+  try {
+    const parsed = new URL(clean);
+    const configuredBase = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL;
+    if (configuredBase) {
+      try {
+        const configuredUrl = new URL(configuredBase);
+        if (parsed.origin === configuredUrl.origin) return true;
+      } catch {
+        // ignore invalid env URL
+      }
+    }
+    if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    }
+    return parsed.protocol === 'https:' && parsed.hostname.endsWith('.onrender.com');
+  } catch {
+    return false;
+  }
+}
+
 async function requestJson<T>(
   baseUrl: string,
   path: string,
@@ -25,7 +48,7 @@ async function requestJson<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const token = getToken ? await getToken() : null;
+    const token = getToken && isTrustedBackendUrl(baseUrl) ? await getToken() : null;
     const res = await fetch(url, {
       ...options,
       signal: controller.signal,

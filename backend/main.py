@@ -1,5 +1,9 @@
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
+import re
+import tempfile
+from typing import Dict
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -147,11 +151,54 @@ def create_seeded_store(repo: SQLiteRepository | None = None) -> InvestigationSt
     return s
 
 
-repo = SQLiteRepository()
-store = create_seeded_store(repo)
-deception_manager = DeceptionManager(store)
-telemetry_service = TelemetryService(store, deception_manager)
-feedback_controller = FeedbackController(store, deception_manager, telemetry_service)
+@dataclass
+class UserWorkspace:
+    uid: str
+    repo: SQLiteRepository
+    store: InvestigationStore
+    deception_manager: DeceptionManager
+    telemetry_service: TelemetryService
+    feedback_controller: FeedbackController
+
+
+_USER_WORKSPACES: Dict[str, UserWorkspace] = {}
+
+
+_DEFAULT_DB_PATH = os.path.join(tempfile.gettempdir(), "adm.db")
+
+
+def _user_db_path(uid: str) -> str:
+    base_path = os.environ.get("ADM_DB_PATH", _DEFAULT_DB_PATH)
+    base_dir = os.path.dirname(os.path.abspath(base_path))
+    safe_uid = re.sub(r"[^a-zA-Z0-9_-]", "_", uid)[:64] or "anon"
+    if safe_uid == "local-dev":
+        return base_path
+    return os.path.join(base_dir, f"adm_{safe_uid}.db")
+
+
+def _create_workspace(uid: str) -> UserWorkspace:
+    user_repo = SQLiteRepository(db_path=_user_db_path(uid))
+    user_store = create_seeded_store(user_repo)
+    user_deception = DeceptionManager(user_store)
+    user_telemetry = TelemetryService(user_store, user_deception)
+    user_feedback = FeedbackController(user_store, user_deception, user_telemetry)
+    return UserWorkspace(
+        uid=uid,
+        repo=user_repo,
+        store=user_store,
+        deception_manager=user_deception,
+        telemetry_service=user_telemetry,
+        feedback_controller=user_feedback,
+    )
+
+
+def get_user_workspace(auth: AuthContext = Depends(get_auth_context)) -> UserWorkspace:
+    """Return an isolated backend workspace scoped to the authenticated Firebase UID."""
+    ws = _USER_WORKSPACES.get(auth.uid)
+    if ws is None:
+        ws = _create_workspace(auth.uid)
+        _USER_WORKSPACES[auth.uid] = ws
+    return ws
 
 
 @app.get("/api/health")
@@ -163,44 +210,44 @@ def get_health():
         "service": "adaptive-deception-mesh-backend",
         "mode": "synthetic-simulation",
         "authRequired": is_auth_required(),
-        "storage": f"sqlite:{repo.db_path}",
+        "storage": f"sqlite:{_DEFAULT_DB_PATH}",
         "storageWarning": "Local/Render SQLite (/tmp/adm.db) is ephemeral on cloud spin-down/redeploy; not permanent cloud persistence.",
-        "schemaVersion": repo.get_schema_version(),
+        "schemaVersion": 1,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
 @app.get("/api/dashboard/summary")
-def get_dashboard_summary(_auth: AuthContext = Depends(get_auth_context)):
-    return store.get_dashboard_summary()
+def get_dashboard_summary(ws: UserWorkspace = Depends(get_user_workspace)):
+    return ws.store.get_dashboard_summary()
 
 
 @app.get("/api/events")
-def get_events(_auth: AuthContext = Depends(get_auth_context)):
-    return [ev.model_dump() for ev in store.events]
+def get_events(ws: UserWorkspace = Depends(get_user_workspace)):
+    return [ev.model_dump() for ev in ws.store.events]
 
 
 @app.post("/api/events", status_code=status.HTTP_201_CREATED)
 def create_event(
     event: SecurityEventInput,
     response: Response,
-    _auth: AuthContext = Depends(get_auth_context),
+    ws: UserWorkspace = Depends(get_user_workspace),
 ):
-    result = store.ingest_event(event)
+    result = ws.store.ingest_event(event)
     if result.isDuplicate:
         response.status_code = status.HTTP_200_OK
     return result.model_dump()
 
 
 @app.post("/api/events/upload")
-def upload_events(payload: EventsUploadRequest):
-    return store.ingest_batch(payload.events)
+def upload_events(payload: EventsUploadRequest, ws: UserWorkspace = Depends(get_user_workspace)):
+    return ws.store.ingest_batch(payload.events)
 
 
 @app.post("/api/investigation/run")
-def run_investigation(payload: InvestigationRunRequest | None = None):
+def run_investigation(payload: InvestigationRunRequest | None = None, ws: UserWorkspace = Depends(get_user_workspace)):
     req = payload or InvestigationRunRequest()
-    result = store.run_investigation(
+    result = ws.store.run_investigation(
         event_ids=req.event_ids or None,
         correlation_window_minutes=req.correlation_window_minutes,
     )
@@ -213,13 +260,13 @@ def run_investigation(payload: InvestigationRunRequest | None = None):
 
 
 @app.get("/api/incidents")
-def get_incidents():
-    return [inc.model_dump() for inc in store.incidents.values()]
+def get_incidents(ws: UserWorkspace = Depends(get_user_workspace)):
+    return [inc.model_dump() for inc in ws.store.incidents.values()]
 
 
 @app.get("/api/incidents/{incident_id}")
-def get_incident_by_id(incident_id: str):
-    inc = store.incidents.get(incident_id)
+def get_incident_by_id(incident_id: str, ws: UserWorkspace = Depends(get_user_workspace)):
+    inc = ws.store.incidents.get(incident_id)
     if not inc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -229,8 +276,8 @@ def get_incident_by_id(incident_id: str):
 
 
 @app.get("/api/incidents/{incident_id}/graph")
-def get_incident_graph(incident_id: str):
-    graph = store.graphs.get(incident_id)
+def get_incident_graph(incident_id: str, ws: UserWorkspace = Depends(get_user_workspace)):
+    graph = ws.store.graphs.get(incident_id)
     if not graph:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -240,8 +287,8 @@ def get_incident_graph(incident_id: str):
 
 
 @app.get("/api/incidents/{incident_id}/timeline")
-def get_incident_timeline(incident_id: str):
-    timeline = store.get_timeline(incident_id)
+def get_incident_timeline(incident_id: str, ws: UserWorkspace = Depends(get_user_workspace)):
+    timeline = ws.store.get_timeline(incident_id)
     if timeline is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -251,18 +298,18 @@ def get_incident_timeline(incident_id: str):
 
 
 @app.get("/api/audit/logs")
-def get_audit_logs():
-    return [log.model_dump() for log in store.audit_logs]
+def get_audit_logs(ws: UserWorkspace = Depends(get_user_workspace)):
+    return [log.model_dump() for log in ws.store.audit_logs]
 
 
 @app.get("/api/deception/graph")
-def get_deception_graph():
-    return deception_manager.get_current_graph().model_dump()
+def get_deception_graph(ws: UserWorkspace = Depends(get_user_workspace)):
+    return ws.deception_manager.get_current_graph().model_dump()
 
 
 @app.post("/api/deception/evaluate")
-def evaluate_deception(payload: DeceptionEvaluateRequest):
-    result = deception_manager.evaluate(payload.incident_id)
+def evaluate_deception(payload: DeceptionEvaluateRequest, ws: UserWorkspace = Depends(get_user_workspace)):
+    result = ws.deception_manager.evaluate(payload.incident_id)
     if result is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -272,8 +319,8 @@ def evaluate_deception(payload: DeceptionEvaluateRequest):
 
 
 @app.post("/api/deception/execute")
-def execute_deception(payload: DeceptionExecuteRequest):
-    result = deception_manager.execute(
+def execute_deception(payload: DeceptionExecuteRequest, ws: UserWorkspace = Depends(get_user_workspace)):
+    result = ws.deception_manager.execute(
         incident_id=payload.incident_id,
         strategy=payload.strategy,
         force_unsafe=payload.force_unsafe,
@@ -289,23 +336,23 @@ def execute_deception(payload: DeceptionExecuteRequest):
 
 
 @app.get("/api/deception/decisions")
-def get_deception_decisions():
-    return [d.model_dump() for d in deception_manager.decisions]
+def get_deception_decisions(ws: UserWorkspace = Depends(get_user_workspace)):
+    return [d.model_dump() for d in ws.deception_manager.decisions]
 
 
 @app.get("/api/deception/snapshots")
-def get_deception_snapshots():
-    return [s.model_dump() for s in deception_manager.snapshots]
+def get_deception_snapshots(ws: UserWorkspace = Depends(get_user_workspace)):
+    return [s.model_dump() for s in ws.deception_manager.snapshots]
 
 
 @app.get("/api/telemetry")
-def get_telemetry():
-    return [t.model_dump() for t in telemetry_service.records]
+def get_telemetry(ws: UserWorkspace = Depends(get_user_workspace)):
+    return [t.model_dump() for t in ws.telemetry_service.records]
 
 
 @app.post("/api/telemetry/simulate")
-def simulate_telemetry(payload: TelemetrySimulateRequest):
-    result, err = telemetry_service.simulate_and_merge(
+def simulate_telemetry(payload: TelemetrySimulateRequest, ws: UserWorkspace = Depends(get_user_workspace)):
+    result, err = ws.telemetry_service.simulate_and_merge(
         incident_id=payload.incident_id,
         raw_resource_id=payload.resource_id,
         decision_id=payload.decision_id,
@@ -322,18 +369,18 @@ def simulate_telemetry(payload: TelemetrySimulateRequest):
 
 
 @app.get("/api/simulation/scenarios")
-def get_simulation_scenarios():
+def get_simulation_scenarios(ws: UserWorkspace = Depends(get_user_workspace)):
     return SCENARIOS
 
 
 @app.get("/api/simulation/status")
-def get_simulation_status():
-    return feedback_controller.get_status()
+def get_simulation_status(ws: UserWorkspace = Depends(get_user_workspace)):
+    return ws.feedback_controller.get_status()
 
 
 @app.post("/api/simulation/run")
-def run_simulation(payload: SimulationRunRequest):
-    result = feedback_controller.run_scenario(
+def run_simulation(payload: SimulationRunRequest, ws: UserWorkspace = Depends(get_user_workspace)):
+    result = ws.feedback_controller.run_scenario(
         scenario_id=payload.scenario_id,
         max_cycles=payload.max_cycles,
     )
@@ -346,47 +393,45 @@ def run_simulation(payload: SimulationRunRequest):
 
 
 @app.post("/api/simulation/stop")
-def stop_simulation():
-    return feedback_controller.stop()
+def stop_simulation(ws: UserWorkspace = Depends(get_user_workspace)):
+    return ws.feedback_controller.stop()
 
 
 @app.post("/api/simulation/reset")
-def reset_simulation(_auth: AuthContext = Depends(require_verified_user)):
-    global store, deception_manager, telemetry_service, feedback_controller
-    repo.clear_all()
-    store = create_seeded_store(repo)
-    deception_manager = DeceptionManager(store)
-    telemetry_service = TelemetryService(store, deception_manager)
-    feedback_controller = FeedbackController(store, deception_manager, telemetry_service)
-    return {"status": "reset", "storage": f"sqlite:{repo.db_path}"}
+def reset_simulation(auth: AuthContext = Depends(require_verified_user)):
+    ws = get_user_workspace(auth)
+    ws.repo.clear_all()
+    fresh = _create_workspace(auth.uid)
+    _USER_WORKSPACES[auth.uid] = fresh
+    return {"status": "reset", "storage": f"sqlite:{fresh.repo.db_path}"}
 
 
 @app.get("/api/reports")
-def list_reports():
-    return repo.load_reports()
+def list_reports(ws: UserWorkspace = Depends(get_user_workspace)):
+    return ws.repo.load_reports()
 
 
 @app.post("/api/reports/{incident_id}")
-def generate_report(incident_id: str):
-    inc = store.incidents.get(incident_id)
+def generate_report(incident_id: str, ws: UserWorkspace = Depends(get_user_workspace)):
+    inc = ws.store.incidents.get(incident_id)
     if not inc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Incident '{incident_id}' not found.",
         )
-    existing = repo.load_reports()
+    existing = ws.repo.load_reports()
     report = build_offline_report(
         incident=inc,
-        events=store.events,
-        decisions=deception_manager.decisions,
-        snapshots=deception_manager.snapshots,
-        telemetry=telemetry_service.records,
-        cycle_history=[c.model_dump() for c in feedback_controller.cycle_history],
+        events=ws.store.events,
+        decisions=ws.deception_manager.decisions,
+        snapshots=ws.deception_manager.snapshots,
+        telemetry=ws.telemetry_service.records,
+        cycle_history=[c.model_dump() for c in ws.feedback_controller.cycle_history],
         report_seq=len(existing) + 1,
     )
     report_dict = report.model_dump()
-    repo.save_report(report_dict)
-    store._record_audit(
+    ws.repo.save_report(report_dict)
+    ws.store._record_audit(
         "Report Generation",
         f"Generated offline-template report {report.reportId} for {inc.id}.",
         "Success",
@@ -395,8 +440,8 @@ def generate_report(incident_id: str):
 
 
 @app.get("/api/reports/{incident_id}")
-def get_report(incident_id: str):
-    reports = repo.load_reports(incident_id=incident_id)
+def get_report(incident_id: str, ws: UserWorkspace = Depends(get_user_workspace)):
+    reports = ws.repo.load_reports(incident_id=incident_id)
     if not reports:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

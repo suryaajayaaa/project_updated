@@ -30,3 +30,9 @@
 - `src/App.tsx`: `syncFromBackend` now fetches `/api/reports` alongside events, incidents, audit logs, deception decisions/snapshots, and telemetry so Backend Mode displays Python-generated reports (e.g., `RPT-PY-0001`) instead of stale Demo Mode reports.
 - `src/App.tsx`: Cleared stale Backend Mode state on disconnect, restored Demo Mode seed reports on mode switch, and prevented Firestore Demo Mode records from overwriting Backend Mode state.
 - `src/services/api.ts`: Added optional Firebase ID token (`Authorization: Bearer <token>`) forwarding in `createFastApiClient` and FastAPI `detail` error parsing in `requestJson`.
+
+## Security Corrections (`feature/fullstack`)
+- `backend/security/auth.py` & `backend/requirements.txt`: Implemented cryptographic RS256 Firebase ID token signature verification using `PyJWT[crypto]` and `cryptography` against Google's x509 public certificates (`GOOGLE_CERTS_URL`), rejecting forged, expired, or unknown-`kid` tokens.
+- `backend/main.py`: Protected all investigation, deception, telemetry, simulation, report, and audit endpoints with `Depends(get_user_workspace)` (keeping only `/api/health` public) and enforced per-UID `UserWorkspace` and SQLite isolation, including UID-scoped `/api/simulation/reset`.
+- `src/App.tsx` & `src/services/api.ts`: Passed `getAuthToken` to all `createFastApiClient` calls and added `isTrustedBackendUrl` so auth tokens are never sent to untrusted backend URLs.
+- `backend/tests/test_security.py`: Added regression tests for RS256 signature verification, protected endpoint `401` enforcement, and per-user workspace isolation (30/30 backend tests passing).
