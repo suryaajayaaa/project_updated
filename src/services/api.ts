@@ -17,7 +17,8 @@ export function isTrustedBackendUrl(baseUrl: string): boolean {
   if (!clean || clean.startsWith('/')) return true;
   try {
     const parsed = new URL(clean);
-    const configuredBase = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL;
+    const env = (import.meta as { env?: Record<string, unknown> }).env ?? {};
+    const configuredBase = typeof env.VITE_API_BASE_URL === 'string' ? env.VITE_API_BASE_URL : undefined;
     if (configuredBase) {
       try {
         const configuredUrl = new URL(configuredBase);
@@ -26,10 +27,10 @@ export function isTrustedBackendUrl(baseUrl: string): boolean {
         // ignore invalid env URL
       }
     }
-    if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
+    if (env.DEV === true && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')) {
       return parsed.protocol === 'http:' || parsed.protocol === 'https:';
     }
-    return parsed.protocol === 'https:' && parsed.hostname.endsWith('.onrender.com');
+    return false;
   } catch {
     return false;
   }

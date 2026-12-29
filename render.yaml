@@ -11,3 +11,11 @@ services:
         value: https://project-updated-three.vercel.app,http://localhost:3000
       - key: ADM_DB_PATH
         value: /tmp/adm.db
+      - key: ADM_STORAGE_MODE
+        value: firestore
+      - key: FIREBASE_AUTH_REQUIRED
+        value: "true"
+      - key: FIREBASE_PROJECT_ID
+        value: sublime-yucca-wtpdm
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false

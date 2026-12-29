@@ -36,3 +36,10 @@
 - `backend/main.py`: Protected all investigation, deception, telemetry, simulation, report, and audit endpoints with `Depends(get_user_workspace)` (keeping only `/api/health` public) and enforced per-UID `UserWorkspace` and SQLite isolation, including UID-scoped `/api/simulation/reset`.
 - `src/App.tsx` & `src/services/api.ts`: Passed `getAuthToken` to all `createFastApiClient` calls and added `isTrustedBackendUrl` so auth tokens are never sent to untrusted backend URLs.
 - `backend/tests/test_security.py`: Added regression tests for RS256 signature verification, protected endpoint `401` enforcement, and per-user workspace isolation (30/30 backend tests passing).
+
+## Phase 8D — Permanent Cloud Database Integration (`feature/fullstack`)
+- `src/services/api.ts` & `backend/main.py`: Restricted `isTrustedBackendUrl` to exact `VITE_API_BASE_URL` origin (plus `localhost`/`127.0.0.1` only when `import.meta.env.DEV === true`), and hashed per-UID SQLite paths with SHA-256 to prevent workspace identifier collisions.
+- `backend/db/firestore_repository.py`: Implemented `FirestoreRepository` compatible with `SQLiteRepository`, persisting events, incidents, Graph A, snapshots, decisions, telemetry, simulation runs, audit logs, and reports under `users/{uid}/adm_*`.
+- `backend/main.py`: Added `ADM_STORAGE_MODE` (`sqlite` | `firestore`), explicit `503` failure when `firestore` is configured without credentials (no silent SQLite fallback), and `storageMode` reporting in `/api/health`.
+- `render.yaml` & `backend/.env.example`: Documented `ADM_STORAGE_MODE`, `FIREBASE_AUTH_REQUIRED`, `FIREBASE_PROJECT_ID`, and secret `FIREBASE_SERVICE_ACCOUNT_JSON` (`sync: false`).
+- `backend/tests/test_firestore_repository.py`: Added mocked Firestore persistence, recovery, user isolation, duplicate prevention, and `503` failure tests (**33/33** backend tests passing).

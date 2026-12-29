@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import os
-import re
 import tempfile
 from typing import Dict
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
@@ -14,6 +14,7 @@ from security.auth import (
     is_auth_required,
     require_verified_user,
 )
+from db.firestore_repository import FirestoreRepository
 from db.repository import SQLiteRepository
 from deception.manager import DeceptionManager
 from deception.models import DeceptionEvaluateRequest, DeceptionExecuteRequest
@@ -170,14 +171,34 @@ _DEFAULT_DB_PATH = os.path.join(tempfile.gettempdir(), "adm.db")
 def _user_db_path(uid: str) -> str:
     base_path = os.environ.get("ADM_DB_PATH", _DEFAULT_DB_PATH)
     base_dir = os.path.dirname(os.path.abspath(base_path))
-    safe_uid = re.sub(r"[^a-zA-Z0-9_-]", "_", uid)[:64] or "anon"
-    if safe_uid == "local-dev":
+    if uid == "local-dev":
         return base_path
-    return os.path.join(base_dir, f"adm_{safe_uid}.db")
+    uid_hash = hashlib.sha256(uid.encode("utf-8")).hexdigest()[:32]
+    return os.path.join(base_dir, f"adm_{uid_hash}.db")
+
+
+def get_storage_mode() -> str:
+    mode = os.environ.get("ADM_STORAGE_MODE", "sqlite").strip().lower()
+    if mode not in ("sqlite", "firestore"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Unsupported ADM_STORAGE_MODE '{mode}'. Expected 'sqlite' or 'firestore'.",
+        )
+    return mode
 
 
 def _create_workspace(uid: str) -> UserWorkspace:
-    user_repo = SQLiteRepository(db_path=_user_db_path(uid))
+    storage_mode = get_storage_mode()
+    if storage_mode == "firestore":
+        try:
+            user_repo = FirestoreRepository(uid=uid)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Firestore storage unavailable: {exc}",
+            ) from exc
+    else:
+        user_repo = SQLiteRepository(db_path=_user_db_path(uid))
     user_store = create_seeded_store(user_repo)
     user_deception = DeceptionManager(user_store)
     user_telemetry = TelemetryService(user_store, user_deception)
@@ -204,14 +225,21 @@ def get_user_workspace(auth: AuthContext = Depends(get_auth_context)) -> UserWor
 @app.get("/api/health")
 def get_health():
     """Health check endpoint matching createFastApiClient().getHealth()."""
+    storage_mode = os.environ.get("ADM_STORAGE_MODE", "sqlite").strip().lower()
+    is_firestore = storage_mode == "firestore"
     return {
         "status": "ok",
         "version": "0.3.0",
         "service": "adaptive-deception-mesh-backend",
         "mode": "synthetic-simulation",
         "authRequired": is_auth_required(),
-        "storage": f"sqlite:{_DEFAULT_DB_PATH}",
-        "storageWarning": "Local/Render SQLite (/tmp/adm.db) is ephemeral on cloud spin-down/redeploy; not permanent cloud persistence.",
+        "storageMode": storage_mode,
+        "storage": "firestore:users/<uid>" if is_firestore else f"sqlite:{_DEFAULT_DB_PATH}",
+        "storageWarning": (
+            "Permanent Firestore persistence configured (scoped per verified Firebase UID)."
+            if is_firestore
+            else "Local/Render SQLite (/tmp/adm.db) is ephemeral on cloud spin-down/redeploy; not permanent cloud persistence."
+        ),
         "schemaVersion": 1,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
