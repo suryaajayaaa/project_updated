@@ -159,7 +159,7 @@ export default function App() {
   ]);
   const [decisions, setDecisions] = useState<DeceptionDecision[]>(INITIAL_DECISIONS);
   const [telemetry, setTelemetry] = useState<DecoyTelemetry[]>(INITIAL_TELEMETRY);
-  const [reports, setReports] = useState<InvestigationReport[]>(() => {
+  const buildInitialDemoReports = (): InvestigationReport[] => {
     const inc = INITIAL_INCIDENTS[0];
     return [
       {
@@ -172,7 +172,8 @@ export default function App() {
         markdownContent: buildOfflineTemplateReport(inc, INITIAL_EVENTS, INITIAL_DECISIONS, INITIAL_TELEMETRY),
       },
     ];
-  });
+  };
+  const [reports, setReports] = useState<InvestigationReport[]>(buildInitialDemoReports);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(INITIAL_AUDIT_LOGS);
 
   const notify = (msg: string) => {
@@ -199,8 +200,10 @@ export default function App() {
     });
   }, []);
 
+  const getAuthToken = async () => (user ? await user.getIdToken() : null);
+
   const syncFromBackend = async (baseUrl: string) => {
-    const client = createFastApiClient(baseUrl);
+    const client = createFastApiClient(baseUrl, getAuthToken);
     const health = await client.getHealth();
     if (!health.ok || !health.data) {
       setBackendStatus({
@@ -210,6 +213,11 @@ export default function App() {
       setEvents([]);
       setIncidents([]);
       setGraphsAByIncident({});
+      setReports([]);
+      setDecisions([]);
+      setTelemetry([]);
+      setAuditLogs([]);
+      setSnapshots([]);
       return false;
     }
 
@@ -219,13 +227,14 @@ export default function App() {
       version: health.data.version,
     });
 
-    const [evRes, incRes, audRes, decRes, snapRes, telRes] = await Promise.all([
+    const [evRes, incRes, audRes, decRes, snapRes, telRes, rptRes] = await Promise.all([
       client.getEvents(),
       client.getIncidents(),
       client.getAuditLogs(),
       client.getDeceptionDecisions(),
       client.getDeceptionSnapshots(),
       client.getTelemetry(),
+      client.getReports(),
     ]);
 
     if (evRes.ok && Array.isArray(evRes.data)) {
@@ -267,6 +276,9 @@ export default function App() {
     if (telRes.ok && Array.isArray(telRes.data)) {
       setTelemetry(telRes.data as DecoyTelemetry[]);
     }
+    if (rptRes.ok && Array.isArray(rptRes.data)) {
+      setReports(rptRes.data as InvestigationReport[]);
+    }
     return true;
   };
 
@@ -282,6 +294,8 @@ export default function App() {
       setAuditLogs(INITIAL_AUDIT_LOGS);
       setSnapshots([INITIAL_BASELINE_SNAPSHOT, INITIAL_GRAPH_B_SNAPSHOT_LURE]);
       setDecisions(INITIAL_DECISIONS);
+      setTelemetry(INITIAL_TELEMETRY);
+      setReports(buildInitialDemoReports());
       setSelectedIncidentId(INITIAL_INCIDENTS[0].id);
     }
   }, [settings.mode, settings.apiBaseUrl]);
@@ -296,6 +310,8 @@ export default function App() {
         if (prefs) setSettings(prefs);
       })
       .catch((err) => console.error('Failed loading preferences:', err));
+
+    if (settings.mode === 'backend') return;
 
     loadSavedIncidents(uid)
       .then((savedList) => {
@@ -728,8 +744,8 @@ export default function App() {
 
   const handleScenarioStep = async (scenario: SimulationScenario, action: string) => {
     if (settings.mode === 'backend') {
+      const client = createFastApiClient(settings.apiBaseUrl, getAuthToken);
       if (action === 'load') {
-        const client = createFastApiClient(settings.apiBaseUrl);
         const res = await client.runSimulation(scenario.id);
         if (!res.ok) {
           notify(`Backend simulation error: ${res.error || 'Failed to run scenario.'}`);
@@ -738,12 +754,13 @@ export default function App() {
         await syncFromBackend(settings.apiBaseUrl);
         notify(`Backend ran simulation scenario "${scenario.name}".`);
       } else if (action === 'report') {
-        const client = createFastApiClient(settings.apiBaseUrl);
         const res = await client.generateReport(selectedIncidentId);
         if (res.ok && res.data) {
           const rpt = res.data as unknown as InvestigationReport;
           setReports((prev) => [rpt, ...prev.filter((p) => p.reportId !== rpt.reportId)]);
           notify(`Backend generated report ${rpt.reportId}.`);
+        } else if (!res.ok) {
+          notify(`Backend report error: ${res.error || 'Failed to generate report.'}`);
         }
       }
       return;

@@ -25,3 +25,8 @@
 - Python `pytest`: **27/27 passed**.
 - Frontend `tsc --noEmit`: **0 errors**.
 - Frontend `vite build`: **succeeded**.
+
+## Cloud Integration Fixes (`feature/fullstack`)
+- `src/App.tsx`: `syncFromBackend` now fetches `/api/reports` alongside events, incidents, audit logs, deception decisions/snapshots, and telemetry so Backend Mode displays Python-generated reports (e.g., `RPT-PY-0001`) instead of stale Demo Mode reports.
+- `src/App.tsx`: Cleared stale Backend Mode state on disconnect, restored Demo Mode seed reports on mode switch, and prevented Firestore Demo Mode records from overwriting Backend Mode state.
+- `src/services/api.ts`: Added optional Firebase ID token (`Authorization: Bearer <token>`) forwarding in `createFastApiClient` and FastAPI `detail` error parsing in `requestJson`.

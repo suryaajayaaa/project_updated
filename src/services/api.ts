@@ -17,6 +17,7 @@ async function requestJson<T>(
   path: string,
   options?: RequestInit,
   timeoutMs = 8000,
+  getToken?: () => Promise<string | null>,
 ): Promise<ApiResult<T>> {
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const url = `${cleanBase}${path}`;
@@ -24,11 +25,13 @@ async function requestJson<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const token = getToken ? await getToken() : null;
     const res = await fetch(url, {
       ...options,
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options?.headers ?? {}),
       },
     });
@@ -41,7 +44,9 @@ async function requestJson<T>(
       const errorMsg =
         typeof payload === 'object' && payload !== null && 'error' in payload
           ? String((payload as { error: unknown }).error)
-          : `Backend returned HTTP ${res.status}`;
+          : typeof payload === 'object' && payload !== null && 'detail' in payload
+            ? String((payload as { detail: unknown }).detail)
+            : `Backend returned HTTP ${res.status}`;
       return { ok: false, error: errorMsg, status: res.status };
     }
 
@@ -95,28 +100,31 @@ export async function requestAiInvestigationReport(payload: {
  * Future FastAPI Python Backend Contract (Section 25)
  * Never silently substitutes synthetic data when a backend request fails.
  */
-export function createFastApiClient(baseUrl: string) {
+export function createFastApiClient(baseUrl: string, getToken?: () => Promise<string | null>) {
+  const call = <T>(path: string, options?: RequestInit, timeoutMs = 8000) =>
+    requestJson<T>(baseUrl, path, options, timeoutMs, getToken);
+
   return {
-    getHealth: () => requestJson<{ status: string; version?: string }>(baseUrl, '/api/health'),
-    getDashboardSummary: () => requestJson<Record<string, unknown>>(baseUrl, '/api/dashboard/summary'),
-    getEvents: () => requestJson<SecurityEvent[]>(baseUrl, '/api/events'),
+    getHealth: () => call<{ status: string; version?: string }>('/api/health'),
+    getDashboardSummary: () => call<Record<string, unknown>>('/api/dashboard/summary'),
+    getEvents: () => call<SecurityEvent[]>('/api/events'),
     createEvent: (event: SecurityEvent) =>
-      requestJson<SecurityEvent>(baseUrl, '/api/events', {
+      call<SecurityEvent>('/api/events', {
         method: 'POST',
         body: JSON.stringify(event),
       }),
     uploadEvents: (events: SecurityEvent[]) =>
-      requestJson<{ ingested: number }>(baseUrl, '/api/events/upload', {
+      call<{ ingested: number }>('/api/events/upload', {
         method: 'POST',
         body: JSON.stringify({ events }),
       }),
     runInvestigation: (eventIds?: string[], correlationWindowMinutes?: number) =>
-      requestJson<{
+      call<{
         incidents: unknown[];
         created: string[];
         updated: string[];
         graphs: Record<string, unknown>;
-      }>(baseUrl, '/api/investigation/run', {
+      }>('/api/investigation/run', {
         method: 'POST',
         body: JSON.stringify({
           event_ids: eventIds ?? [],
@@ -125,21 +133,21 @@ export function createFastApiClient(baseUrl: string) {
             : {}),
         }),
       }),
-    getIncidents: () => requestJson<unknown[]>(baseUrl, '/api/incidents'),
+    getIncidents: () => call<unknown[]>('/api/incidents'),
     getIncidentById: (id: string) =>
-      requestJson<Record<string, unknown>>(baseUrl, `/api/incidents/${encodeURIComponent(id)}`),
+      call<Record<string, unknown>>(`/api/incidents/${encodeURIComponent(id)}`),
     getIncidentGraph: (id: string) =>
-      requestJson<Record<string, unknown>>(baseUrl, `/api/incidents/${encodeURIComponent(id)}/graph`),
+      call<Record<string, unknown>>(`/api/incidents/${encodeURIComponent(id)}/graph`),
     getIncidentTimeline: (id: string) =>
-      requestJson<unknown[]>(baseUrl, `/api/incidents/${encodeURIComponent(id)}/timeline`),
-    getDeceptionGraph: () => requestJson<Record<string, unknown>>(baseUrl, '/api/deception/graph'),
+      call<unknown[]>(`/api/incidents/${encodeURIComponent(id)}/timeline`),
+    getDeceptionGraph: () => call<Record<string, unknown>>('/api/deception/graph'),
     evaluateDeception: (incidentId: string) =>
-      requestJson<Record<string, unknown>>(baseUrl, '/api/deception/evaluate', {
+      call<Record<string, unknown>>('/api/deception/evaluate', {
         method: 'POST',
         body: JSON.stringify({ incident_id: incidentId }),
       }),
     executeDeception: (incidentId: string, strategy: DeceptionStrategy, forceUnsafe = false) =>
-      requestJson<{ snapshot: unknown; decision: unknown }>(baseUrl, '/api/deception/execute', {
+      call<{ snapshot: unknown; decision: unknown }>('/api/deception/execute', {
         method: 'POST',
         body: JSON.stringify({
           incident_id: incidentId,
@@ -147,31 +155,31 @@ export function createFastApiClient(baseUrl: string) {
           force_unsafe: forceUnsafe,
         }),
       }),
-    getDeceptionDecisions: () => requestJson<unknown[]>(baseUrl, '/api/deception/decisions'),
-    getDeceptionSnapshots: () => requestJson<unknown[]>(baseUrl, '/api/deception/snapshots'),
-    getTelemetry: () => requestJson<unknown[]>(baseUrl, '/api/telemetry'),
+    getDeceptionDecisions: () => call<unknown[]>('/api/deception/decisions'),
+    getDeceptionSnapshots: () => call<unknown[]>('/api/deception/snapshots'),
+    getTelemetry: () => call<unknown[]>('/api/telemetry'),
     simulateTelemetry: (incidentId: string, resourceId: string) =>
-      requestJson<Record<string, unknown>>(baseUrl, '/api/telemetry/simulate', {
+      call<Record<string, unknown>>('/api/telemetry/simulate', {
         method: 'POST',
         body: JSON.stringify({ incident_id: incidentId, resource_id: resourceId }),
       }),
-    getReports: () => requestJson<unknown[]>(baseUrl, '/api/reports'),
+    getReports: () => call<unknown[]>('/api/reports'),
     generateReport: (incidentId: string) =>
-      requestJson<Record<string, unknown>>(baseUrl, `/api/reports/${encodeURIComponent(incidentId)}`, {
+      call<Record<string, unknown>>(`/api/reports/${encodeURIComponent(incidentId)}`, {
         method: 'POST',
       }),
     getReport: (incidentId: string) =>
-      requestJson<Record<string, unknown>>(baseUrl, `/api/reports/${encodeURIComponent(incidentId)}`),
-    getSimulationScenarios: () => requestJson<unknown[]>(baseUrl, '/api/simulation/scenarios'),
+      call<Record<string, unknown>>(`/api/reports/${encodeURIComponent(incidentId)}`),
+    getSimulationScenarios: () => call<unknown[]>('/api/simulation/scenarios'),
     runSimulation: (scenarioId: string) =>
-      requestJson<Record<string, unknown>>(baseUrl, '/api/simulation/run', {
+      call<Record<string, unknown>>('/api/simulation/run', {
         method: 'POST',
         body: JSON.stringify({ scenario_id: scenarioId }),
       }),
     resetSimulation: () =>
-      requestJson<Record<string, unknown>>(baseUrl, '/api/simulation/reset', {
+      call<Record<string, unknown>>('/api/simulation/reset', {
         method: 'POST',
       }),
-    getAuditLogs: () => requestJson<unknown[]>(baseUrl, '/api/audit/logs'),
+    getAuditLogs: () => call<unknown[]>('/api/audit/logs'),
   };
 }
